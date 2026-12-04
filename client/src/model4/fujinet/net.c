@@ -88,6 +88,24 @@ int16_t net_json(const char *pointer, char *buf, uint16_t cap)
     return n;
 }
 
+int16_t net_read(uint8_t *buf, uint16_t cap)
+{
+    uint16_t total = 0, want;
+    int16_t n;
+    while (total < cap) {
+        want = cap - total;
+        if (want > 256) want = 256;
+        /* network_read returns fewer than asked only at the end of the response */
+        n = network_read(spec, buf + total, want);
+        if (n < 0)
+            return total ? (int16_t) total : -1;
+        total += n;
+        if ((uint16_t) n < want)
+            break;
+    }
+    return total;
+}
+
 void net_close(void)
 {
     network_close(spec);

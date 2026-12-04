@@ -211,17 +211,13 @@ uint8_t net_result(void)
     return NET_FAILED;
 }
 
-int16_t net_json(const char *pointer, char *buf, uint16_t cap)
+/* Read the response (translated, once a query was made) from offset 0: up to cap bytes. */
+static int16_t read_body(uint8_t *buf, uint16_t cap)
 {
     uint16_t off = 0, n, want;
-    uint8_t *q = puthdr(req);
-    buf[0] = 0;
-    *q++ = 1; *q++ = 0;                            /* Json, no flags */
-    q = putstr(q, pointer);
-    if (!call(CMD_XLATE, q - req))
-        return -1;
+    uint8_t *q;
     for (;;) {
-        want = cap - 1 - off;
+        want = cap - off;
         if (want > CHUNK) want = CHUNK;
         if (want == 0) break;
         q = puthdr(req);
@@ -237,8 +233,28 @@ int16_t net_json(const char *pointer, char *buf, uint16_t cap)
         if ((nio_rptr[1] & 1) || n == 0)           /* eof */
             break;
     }
-    buf[off] = 0;
     return off;
+}
+
+int16_t net_json(const char *pointer, char *buf, uint16_t cap)
+{
+    int16_t n;
+    uint8_t *q = puthdr(req);
+    buf[0] = 0;
+    *q++ = 1; *q++ = 0;                            /* Json, no flags */
+    q = putstr(q, pointer);
+    if (!call(CMD_XLATE, q - req))
+        return -1;
+    n = read_body((uint8_t *) buf, cap - 1);
+    if (n < 0)
+        return -1;
+    buf[n] = 0;
+    return n;
+}
+
+int16_t net_read(uint8_t *buf, uint16_t cap)
+{
+    return read_body(buf, cap);
 }
 
 void net_close(void)

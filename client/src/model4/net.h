@@ -29,6 +29,9 @@ uint8_t net_result(void);
  * fujinet-lib's query cannot be bounded, so keep to fields shorter than that. */
 #define NET_JSON_MIN 256
 int16_t net_json(const char *pointer, char *buf, uint16_t cap);
+/* The raw response (use instead of net_json, not after it): up to cap bytes into buf, reading until
+ * the response ends. Returns the count (cap when there was more), or -1. */
+int16_t net_read(uint8_t *buf, uint16_t cap);
 void net_close(void);
 
 /* Appkeys, as on the other FujiNet machines (fujinet-nio keeps them in persist:///FujiNet/).

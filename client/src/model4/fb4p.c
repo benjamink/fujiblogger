@@ -1,4 +1,5 @@
-/* fb4p.c -- FujiBlogger for the TRS-80 Model 4/4P: main menu, post list, network status, configuration.
+/* fb4p.c -- FujiBlogger for the TRS-80 Model 4/4P: main menu, post list and viewer, network status,
+ * configuration.
  * Talks to the FujiBlogger server through a FujiNet (net.h: fujinet-nio or FujiNet's RS-232 firmware);
  * JSON fields are picked out by the FujiNet (JSON Pointer queries), as the Apple II client does. */
 #include <string.h>
@@ -19,6 +20,19 @@ static char ids[MAX_POSTS][ID_LEN + 1];
 static char titles[MAX_POSTS][TITLE_MAX + 1];
 static uint8_t published[MAX_POSTS];
 static uint8_t post_count;
+
+/* A post's Markdown, as UTF-8 bytes, and where each screen line of it starts once wrapped */
+#define BODY_MAX   8192
+#define SLICE      480              /* characters asked for per request (the server counts characters) */
+#define VIEW_TOP   3                /* first text row */
+#define VIEW_ROWS  18               /* rows 3-20 */
+#define VIEW_WIDTH 78
+#define MAX_LINES  700
+static uint8_t body[BODY_MAX];
+static uint16_t body_len;
+static uint8_t body_truncated;
+static uint16_t line_start[MAX_LINES];
+static uint16_t line_count;
 
 /* ---- server requests ---- */
 
@@ -41,7 +55,11 @@ static const char *const result_text[] = {
 static void report(const char *what, uint8_t result)
 {
     strcpy(line, what);
-    strcat(line, result_text[result]);
+    /* A refused HTTPS certificate looks the same as a server that never answered */
+    if (result == NET_NOREPLY && !strncmp(server_url, "https:", 6))
+        strcat(line, ": no reply (or HTTPS certificate refused)");
+    else
+        strcat(line, result_text[result]);
     ui_status(line);
 }
 
@@ -110,11 +128,200 @@ static const char *post_row(uint16_t i, void *ctx)
     return line;
 }
 
+/* ---- post viewer ---- */
+
+/* A UTF-8 continuation byte: part of the character before it */
+#define CONT(c) (((c) & 0xC0) == 0x80)
+
+/* Fetches post `id`'s Markdown into body, SLICE characters a request (/api/posts/<id>/body?offset=&len=),
+ * as the Apple II client does: a slice shorter than asked for is the last. */
+static uint8_t fetch_body(const char *id)
+{
+    uint16_t chars = 0, got, n, i;
+    int16_t r;
+    char *p;
+
+    body_len = 0;
+    body_truncated = 0;
+    for (;;) {
+        /* the path is built in line; get() copies it into url before it can use line for a message */
+        strcpy(line, "/api/posts/");
+        strcat(line, id);
+        strcat(line, "/body?offset=");
+        p = line + strlen(line);
+        p = ui_dec(p, chars);
+        strcpy(p, "&len=");
+        p = ui_dec(p + 5, SLICE);
+        *p = 0;
+        if (!get(line, 0, "Could not load the post"))
+            return 0;
+        r = net_read(body + body_len, BODY_MAX - body_len);
+        net_close();
+        if (r < 0) {
+            ui_status("Could not read the post");
+            return 0;
+        }
+        got = r;
+        for (n = 0, i = body_len; i < body_len + got; i++)
+            if (!CONT(body[i]))
+                n++;
+        body_len += got;
+        chars += n;
+        if (body_len == BODY_MAX) {
+            body_truncated = 1;
+            break;
+        }
+        if (n < SLICE)
+            break;
+    }
+    return 1;
+}
+
+/* Word-wraps body into line_start: a line ends at a newline, or at the last space that keeps it within
+ * VIEW_WIDTH characters (a long word is cut). */
+static void wrap_body(void)
+{
+    uint16_t p = 0, q, last_space;
+    uint8_t col, c;
+
+    line_count = 0;
+    while (p < body_len && line_count < MAX_LINES) {
+        line_start[line_count++] = p;
+        col = 0;
+        last_space = 0;
+        for (q = p; q < body_len && body[q] != '\n'; q++) {
+            c = body[q];
+            if (CONT(c) || c == '\r')
+                continue;
+            if (col == VIEW_WIDTH)
+                break;
+            col++;
+            if (c == ' ')
+                last_space = q;
+        }
+        if (q >= body_len)
+            break;
+        if (body[q] == '\n')
+            p = q + 1;
+        else if (last_space > p)
+            p = last_space + 1;
+        else
+            p = q;
+    }
+}
+
+/* Screen line i into `line`: the 4's character set is ASCII (80h-BFh are block graphics), so any other
+ * character shows as '?'. Padded to VIEW_WIDTH. */
+static void view_line(uint16_t i)
+{
+    uint16_t q = line_start[i];
+    uint16_t end = i + 1 < line_count ? line_start[i + 1] : body_len;
+    uint8_t col = 0, c;
+
+    while (q < end && col < VIEW_WIDTH) {
+        c = body[q++];
+        if (c == '\n')
+            break;
+        if (CONT(c) || c == '\r')
+            continue;
+        line[col++] = c >= 0x80 ? '?' : c < 0x20 ? ' ' : c;
+    }
+    memset(line + col, ' ', VIEW_WIDTH - col);
+    line[VIEW_WIDTH] = 0;
+}
+
+static void view_draw(uint16_t top)
+{
+    uint8_t r;
+    char *p;
+    uint16_t last;
+
+    for (r = 0; r < VIEW_ROWS; r++) {
+        if (top + r < line_count)
+            view_line(top + r);
+        else {
+            memset(line, ' ', VIEW_WIDTH);
+            line[VIEW_WIDTH] = 0;
+        }
+        con_put(VIEW_TOP + r, 1, line);
+    }
+    last = top + VIEW_ROWS;
+    if (last > line_count)
+        last = line_count;
+    p = line;
+    strcpy(p, "Lines ");
+    p = ui_dec(p + 6, line_count ? top + 1 : 0);
+    *p++ = '-';
+    p = ui_dec(p, last);
+    strcpy(p, " of ");
+    p = ui_dec(p + 4, line_count);
+    *p = 0;
+    if (body_truncated)
+        strcat(line, "   (only the first 8K is shown)");
+    ui_status(line);
+}
+
+/* Shows post i of the list (title from the list, Markdown from the server) until BREAK. */
+static void view_post(uint8_t i)
+{
+    uint16_t top = 0, max_top;
+    int key;
+
+    ui_frame("VIEW POST", "BREAK: Back");
+    ui_put_clip(2, 1, VIEW_WIDTH, titles[i]);
+    ui_status("Loading the post...");
+    if (!fetch_body(ids[i])) {
+        con_getkey();
+        return;
+    }
+    wrap_body();
+    max_top = line_count > VIEW_ROWS ? line_count - VIEW_ROWS : 0;
+    ui_footer("Up/Down: scroll   SHIFT+Up/Down: page   BREAK: back");
+    if (body_len == 0) {
+        ui_status("This post has no text.");
+        con_getkey();
+        return;
+    }
+    for (;;) {
+        view_draw(top);
+        for (;;) {
+            key = con_getkey();
+            if (key == KEY_BREAK || key == 'q' || key == 'Q')
+                return;
+            if (key == KEY_DOWN && top < max_top) { top++; break; }
+            if (key == KEY_UP && top > 0) { top--; break; }
+            if (key == KEY_SDOWN && top < max_top) {
+                top = top + VIEW_ROWS - 1 < max_top ? top + VIEW_ROWS - 1 : max_top;
+                break;
+            }
+            if (key == KEY_SUP && top > 0) {
+                top = top > VIEW_ROWS - 1 ? top - (VIEW_ROWS - 1) : 0;
+                break;
+            }
+        }
+    }
+}
+
+static void list_draw_all(list_t *l)
+{
+    char *p;
+    ui_frame("POSTS", "BREAK: Back");
+    p = ui_dec(line, post_count);
+    strcpy(p, post_count == 1 ? " post   (* = published)" : " posts   (* = published)");
+    con_put(UI_TOP - 1, 1, line);
+    ui_footer("Up/Down: move   SHIFT+Up/Down: page   ENTER: read   BREAK: back");
+    if (post_count == 0) {
+        ui_status("No posts yet.");
+        return;
+    }
+    ui_status("");
+    list_draw(l);
+}
+
 static void list_posts(void)
 {
     list_t l;
     int key;
-    char *p;
 
     ui_frame("POSTS", "BREAK: Back");
     ui_status("Loading posts...");
@@ -122,26 +329,22 @@ static void list_posts(void)
         con_getkey();
         return;
     }
-    p = line;
-    p = ui_dec(p, post_count);
-    strcpy(p, post_count == 1 ? " post   (* = published)" : " posts   (* = published)");
-    con_put(UI_TOP - 1, 1, line);
-    ui_footer("Up/Down: move   SHIFT+Up/Down: page   BREAK: back");
-    if (post_count == 0) {
-        ui_status("No posts yet.");
-    } else {
-        ui_status("");
-        l.row = UI_TOP; l.col = 1; l.width = 77; l.height = 17;
-        l.count = post_count; l.sel = 0; l.top = 0;
-        l.item = post_row; l.ctx = 0; l.inactive = 0;
-        list_draw(&l);
-    }
+    l.row = UI_TOP; l.col = 1; l.width = 77; l.height = 17;
+    l.count = post_count; l.sel = 0; l.top = 0;
+    l.item = post_row; l.ctx = 0; l.inactive = 0;
+    list_draw_all(&l);
     for (;;) {
         key = con_getkey();
         if (key == KEY_BREAK || key == 'q' || key == 'Q')
             return;
-        if (post_count)
-            list_key_draw(&l, key);
+        if (!post_count)
+            continue;
+        if (key == KEY_ENTER) {
+            view_post((uint8_t) l.sel);
+            list_draw_all(&l);
+            continue;
+        }
+        list_key_draw(&l, key);
     }
 }
 

@@ -1,20 +1,18 @@
 /* fb4p.c -- FujiBlogger for the TRS-80 Model 4/4P: main menu, post list, network status, configuration.
- * Talks to the FujiBlogger server through the fujinet-nio NetworkDevice (nionet.c); JSON fields are
- * picked out by the FujiNet (JSON Pointer queries), as the Apple II client does. */
+ * Talks to the FujiBlogger server through a FujiNet (net.h: fujinet-nio or FujiNet's RS-232 firmware);
+ * JSON fields are picked out by the FujiNet (JSON Pointer queries), as the Apple II client does. */
 #include <string.h>
 #include "ui.h"
 #include "ui_widgets.h"
-#include "nionet.h"
+#include "net.h"
 #include "settings.h"
-
-extern void trs80_nio_init(void);
 
 #define MAX_POSTS 20
 #define ID_LEN    36
 #define TITLE_MAX 70
 
 static char url[URL_MAX + 120];
-static char val[256];               /* one JSON query result */
+static char val[NET_JSON_MIN];      /* one JSON query result */
 static char sel[24];                /* a JSON Pointer */
 static char line[CON_COLS + 1];
 static char ids[MAX_POSTS][ID_LEN + 1];
@@ -34,55 +32,39 @@ static void mkurl(const char *path, uint8_t with_key)
     }
 }
 
-/* Puts "<what> (HTTP nnn)" or a transport message on the status row. */
-static void report(const char *what, uint16_t http)
+static const char *const result_text[] = {
+    "", ": FujiNet not answering", ": no reply from the server", ": check the API key",
+    ": not found on the server", ": the server reported an error"
+};
+
+/* "<what>: <why>" on the status row. */
+static void report(const char *what, uint8_t result)
 {
-    char *p = line;
-    strcpy(p, what);
-    p += strlen(p);
-    if (http) {
-        memcpy(p, " (HTTP ", 7);
-        p = ui_dec(p + 7, http);
-        *p++ = ')';
-        if (http == 401)
-            { strcpy(p, ": check the API key"); p += strlen(p); }
-    } else if (net_err) {
-        strcpy(p, ": FujiNet not answering");
-        p += strlen(p);
-    } else {
-        strcpy(p, ": no reply from the server");
-        p += strlen(p);
-    }
-    *p = 0;
+    strcpy(line, what);
+    strcat(line, result_text[result]);
     ui_status(line);
 }
 
-/* GET path; on HTTP 200 the handle stays open for queries. */
+/* GET path; when the server answers 2xx the request stays open for queries. */
 static uint8_t get(const char *path, uint8_t with_key, const char *what)
 {
-    uint16_t http;
+    uint8_t r;
     mkurl(path, with_key);
-    if (!net_open(NET_GET, url, 0, 0)) {
-        report(what, 0);
-        return 0;
-    }
-    http = net_http_status();
-    if (http != 200) {
-        report(what, http);
+    r = net_open(NET_GET, url, 0);
+    if (r == NET_OK) {
+        r = net_result();
+        if (r == NET_OK)
+            return 1;
         net_close();
-        return 0;
     }
-    return 1;
+    report(what, r);
+    return 0;
 }
 
 /* JSON Pointer query on the open response; the value (empty if missing) is in val. */
 static uint8_t query(const char *pointer)
 {
-    if (!net_query(pointer) || net_read(val, sizeof(val)) == 0xFFFF) {
-        val[0] = 0;
-        return 0;
-    }
-    return 1;
+    return net_json(pointer, val, sizeof(val)) >= 0;
 }
 
 /* sel = "/<i>/<field>" */
@@ -276,11 +258,10 @@ int main(void)
 {
     uint8_t last = 0;
 
-    trs80_nio_init();
+    net_init();
     ui_frame("", 0);
     ui_status("Reading settings from the FujiNet...");
-    if (!settings_load())
-        ui_status_wait("FujiNet not answering: using default settings. Press any key.");
+    settings_load();
 
     for (;;) {
         switch (main_menu(&last)) {

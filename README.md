@@ -48,6 +48,7 @@ fujiblogger/   (repo: fuji-blog)
 ├── client/                 ← Apple II client (CC65 + MekkoGX)
 │   ├── Makefile            ← PRODUCT=fujiblog (ProDOS binary), FUJINET_LIB=4.10.0
 │   ├── mekkogx/            ← MekkoGX cross-platform build framework (submodule)
+│   ├── trs80/              ← TRS-80 Model 4/4P client over fujinet-nio (z88dk; see trs80/README.md)
 │   └── src/
 │       ├── main.c          ← Main loop, menu system, all screen functions
 │       ├── network.c       ← FujiNet HTTP transport layer

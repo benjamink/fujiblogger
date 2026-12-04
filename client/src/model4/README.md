@@ -10,7 +10,8 @@ kind of FujiNet, made the same way as fujinet-battleship's and fujinet-fujitzee'
   8 data bits, no parity. LS-DOS boots from a floppy or hard disk, and the program has the serial port
   to itself.
 
-**Status: early port. Verified in MAME (`trs80m4p`) with both builds, and on a real 4P with the fujinet-nio build (an ESP32 RS-232 fujinet-nio, HTTPS server): post list, reading and scrolling posts, network test, settings kept across restarts. The FujiNet build has not been run on a real 4P yet.**
+**Status: early port. Verified in MAME (`trs80m4p`) with both builds, and on a real 4P with the fujinet-nio build (an ESP32 RS-232 fujinet-nio, HTTPS server): post list, reading and scrolling posts, writing and saving a new post in the editor, network test,
+settings kept across restarts. The FujiNet build has not been run on a real 4P yet.**
 
 | Menu item | State |
 |---|---|

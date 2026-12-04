@@ -85,8 +85,14 @@ def wait_http(url, timeout=30):
     raise TimeoutError(url)
 
 
-def put_post(base, title, published):
-    body = json.dumps({"title": title, "markdown_body": "# hi", "category": "retro", "published": published}).encode()
+# A body of several SLICE (480-character) requests, with a line to wrap and a non-ASCII character
+LONG_BODY = ("# A long post\n\n"
+             + "".join("Line %02d: caf\u00e9 au lait on the Model 4P.\n" % i for i in range(1, 31))
+             + "\n" + " ".join("word%03d" % i for i in range(40)) + "\n\nTHE END\n")
+
+
+def put_post(base, title, published, markdown="# hi"):
+    body = json.dumps({"title": title, "markdown_body": markdown, "category": "retro", "published": published}).encode()
     req = urllib.request.Request(base + "/api/posts?key=" + KEY, data=body, method="PUT")
     return json.loads(urllib.request.urlopen(req).read())
 
@@ -108,7 +114,7 @@ def main():
         procs.append(subprocess.Popen(["uv", "run", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
                                       cwd=SERVER, env=env, stdout=slog, stderr=subprocess.STDOUT))
         wait_http(base + "/api/ping", 60)
-        put_post(base, "Hello from a Model 4P", True)
+        put_post(base, "Hello from a Model 4P", True, LONG_BODY)
         put_post(base, "A draft", False)
 
         out = "model4" if FUJINET == "nio" else "model4-fujinet"
@@ -175,6 +181,25 @@ def main():
         check(mame, "2 posts")
         check(mame, "* Hello from a Model 4P")
         check(mame, "  A draft")
+
+        print("view post")
+        mame.press("Down")                                  # newest first: the draft, then the long post
+        time.sleep(1)
+        mame.type("\n")
+        check(mame, "VIEW POST")
+        check(mame, "Line 01: caf? au lait on the Model 4P.")   # é is not in the 4's character set
+        check(mame, "Lines 1-18 of")
+        for _ in range(3):
+            mame.press("Left Shift+Down")
+            time.sleep(2)
+        check(mame, "THE END")
+        screen = mame.screen()
+        rows = screen.splitlines()
+        assert "Lines 23-40 of 40" in screen, screen               # 30 lines, the wrapped paragraph and THE END
+        assert " word000 " in rows[14] and rows[18].strip() == "word036 word037 word038 word039", screen
+        assert all(len(r.rstrip()) <= 79 for r in rows[3:21]), screen   # text rows stay within columns 1-78
+        mame.press("Break")
+        check(mame, "ENTER: read")
         mame.press("Break")
         check(mame, "MAIN MENU")
 

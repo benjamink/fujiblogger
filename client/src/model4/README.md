@@ -14,7 +14,7 @@ kind of FujiNet, made the same way as fujinet-battleship's and fujinet-fujitzee'
 
 | Menu item | State |
 |---|---|
-| 1. List Posts | done (up to 20 posts; `*` marks published) |
+| 1. List Posts | done (up to 20 posts; `*` marks published); ENTER reads a post: its Markdown word-wrapped to 78 columns, scrolled with Up/Down and SHIFT+Up/Down, the first 8K shown |
 | 2-6. New / Edit / Publish / Delete / Stats | not yet |
 | 7. Network Status | done (`T` pings the server and checks the API key) |
 | 8. Configuration | done (server URL and API key, in the same appkeys the Apple II client uses) |
@@ -85,6 +85,9 @@ close, and appkeys. `nio/net.c` and `fujinet/net.c` implement it.
 - Settings are appkeys creator BEE5h, app 1 (key 0 the server URL, key 1 the API key), as on the Apple II;
   a value is at most 64 bytes. Reading a missing key through fujinet-lib can succeed with a length and no
   text, so the value is cut at its first NUL (the Apple II client checks the same way).
+- A post's text comes from `/api/posts/<id>/body?offset=&len=` as plain text, 480 characters a request
+  (the server counts characters, not bytes), as the Apple II client fetches it; a short slice is the last.
+  The 4's character set is ASCII (80h-BFh are block graphics), so other characters show as `?`.
 - The API key goes in `?key=` in both builds.
 - In both builds interrupts are off during an exchange (the UART has no FIFO).
 
@@ -101,7 +104,8 @@ than 512 bytes of stack would remain below D000h, and prints what is free (about
 
 `support/model4/mame_smoke.py` starts the server from `../server` (uv) with a test key and two posts,
 boots LS-DOS in MAME with FUJIBLOG/CMD on the disk, attaches the FujiNet to MAME's serial port, and
-drives configuration, a post list refused for want of a key, the post list, Network Status, and a
+drives configuration, a post list refused for want of a key, the post list, reading a long post
+(several requests, a wrapped paragraph, a non-ASCII character), Network Status, and a
 restart that reads the saved settings back. The FujiNet is the fujinet-nio POSIX build
 (`fujibus-rs232-debug`, `NIO_BIN`) or fujinet-firmware's PC build for RS-232 (`FUJINET_TARGET=RS232`,
 `FN_DIST`, run with `[Serial] port=<pty>`, `baud=19200` and `[BOIP] enabled=0`; MAME's pty is switched

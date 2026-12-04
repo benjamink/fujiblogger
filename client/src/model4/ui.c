@@ -1,8 +1,11 @@
 /* ui.c -- see ui.h. */
 #include <string.h>
 #include "ui.h"
-#include "trs80_glyphs.h"
 #include "ui_widgets.h"
+
+/* Model 4 block graphics (80h + a 2x3 cell bitmap): a line in the top / middle third of the cell */
+#define RULE_TOP ((char) 0x83)
+#define RULE_MID ((char) 0x8C)
 
 static char tmp[CON_COLS + 1];
 
@@ -23,12 +26,12 @@ void ui_frame(const char *title, const char *hint)
     con_put(0, 14, title);
     if (hint)
         con_put(0, CON_COLS - 1 - strlen(hint), hint);
-    con_fill(1, 0, CON_COLS, GFX_RULE_TOP);
+    con_fill(1, 0, CON_COLS, RULE_TOP);
 }
 
 void ui_footer(const char *text)
 {
-    con_fill(21, 0, CON_COLS, GFX_RULE_MID);
+    con_fill(21, 0, CON_COLS, RULE_MID);
     msg_draw(UI_FOOT, text);
 }
 

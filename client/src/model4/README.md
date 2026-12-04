@@ -15,7 +15,8 @@ kind of FujiNet, made the same way as fujinet-battleship's and fujinet-fujitzee'
 | Menu item | State |
 |---|---|
 | 1. List Posts | done (up to 20 posts; `*` marks published); ENTER reads a post: its Markdown word-wrapped to 78 columns, scrolled with Up/Down and SHIFT+Up/Down, the first 8K shown |
-| 2-6. New / Edit / Publish / Delete / Stats | not yet |
+| 2. New Post | done: title and category, then the text in the editor (below); F1 saves it as a draft |
+| 3-6. Edit / Publish / Delete / Stats | not yet |
 | 7. Network Status | done (`T` pings the server and checks the API key) |
 | 8. Configuration | done (server URL and API key, in the same appkeys the Apple II client uses) |
 
@@ -24,6 +25,25 @@ kind of FujiNet, made the same way as fujinet-battleship's and fujinet-fujitzee'
 The 4P has no ESC or TAB key: **BREAK** goes back or cancels, **Up/Down** move, **ENTER** chooses, digits
 pick a menu item directly, **Q** quits. In a text field, **Left** deletes the last character and
 **SHIFT+Left** clears it.
+
+In the editor (New Post), typing inserts. CLEAR on its own sends LS-DOS nothing, and Left sends the same
+code as Backspace, so:
+
+| Key | |
+|---|---|
+| Arrows | move |
+| SHIFT+Left / SHIFT+Right | start / end of the line |
+| SHIFT+Up / SHIFT+Down | a page up / down |
+| SHIFT+CLEAR | delete the character before the cursor |
+| CTL+D | delete the character under the cursor |
+| ENTER | new line |
+| F1 | save |
+| BREAK | leave (asks first if the text changed) |
+| F3 | these keys |
+
+A post holds up to 8K. The text is word-wrapped to 78 columns as in the viewer. Keys that are already
+waiting are handled before the screen is redrawn, and a redraw stops for a key, because LS-DOS only sees
+a key while it is held down.
 
 ## Building
 
@@ -88,6 +108,10 @@ close, and appkeys. `nio/net.c` and `fujinet/net.c` implement it.
 - A post's text comes from `/api/posts/<id>/body?offset=&len=` as plain text, 480 characters a request
   (the server counts characters, not bytes), as the Apple II client fetches it; a short slice is the last.
   The 4's character set is ASCII (80h-BFh are block graphics), so other characters show as `?`.
+- A new post is created with `PUT /api/posts` (title and category, no text), then its text goes up 512
+  bytes a request through `PUT /api/posts/<id>/append` as `<seq>\n<text>`, as the Apple II client sends
+  it; the server ignores a chunk it already has. If a save stops part way, the draft keeps what arrived,
+  and F1 sends the rest (or, if the text before that point was changed, saves a new post).
 - The API key goes in `?key=` in both builds.
 - In both builds interrupts are off during an exchange (the UART has no FIFO).
 
@@ -95,7 +119,8 @@ close, and appkeys. `nio/net.c` and `fujinet/net.c` implement it.
 
 LS-DOS loads programs at 3000h. The program, its data, bss and stack fit in 3000h-CFFFh in both builds;
 the fujinet-nio build puts nioclient at D000h-DFFFh. `support/model4/mkcmd.py` fails the build if less
-than 512 bytes of stack would remain below D000h, and prints what is free (about 26K at present).
+than 512 bytes of stack would remain below D000h, and prints what is free (about 6K at present: the
+8K post and its two 1.6K tables of line starts are most of the rest).
 
 ## Testing in MAME
 
@@ -105,9 +130,12 @@ than 512 bytes of stack would remain below D000h, and prints what is free (about
 `support/model4/mame_smoke.py` starts the server from `../server` (uv) with a test key and two posts,
 boots LS-DOS in MAME with FUJIBLOG/CMD on the disk, attaches the FujiNet to MAME's serial port, and
 drives configuration, a post list refused for want of a key, the post list, reading a long post
-(several requests, a wrapped paragraph, a non-ASCII character), Network Status, and a
+(several requests, a wrapped paragraph, a non-ASCII character), writing a new post in the editor (typed a
+key at a time at a quick typist's pace, with deletions both ways, saved in two `/append` requests and
+checked byte for byte on the server), Network Status, and a
 restart that reads the saved settings back. The FujiNet is the fujinet-nio POSIX build
 (`fujibus-rs232-debug`, `NIO_BIN`) or fujinet-firmware's PC build for RS-232 (`FUJINET_TARGET=RS232`,
 `FN_DIST`, run with `[Serial] port=<pty>`, `baud=19200` and `[BOIP] enabled=0`; MAME's pty is switched
-to no parity for it). It needs mame, uv, and the LS-DOS image and 4P ROMs in a boot-trs80-4p checkout
+to no parity for it). It runs boot-trs80-4p's MAME script from a copy that reads commands every 3
+frames rather than 30, so keys can be typed one at a time. It needs mame, uv, and the LS-DOS image and 4P ROMs in a boot-trs80-4p checkout
 (`BOOT_4P`, default the fujinet-nio workspace's). `MAME4P_WINDOW=1` shows the emulator.

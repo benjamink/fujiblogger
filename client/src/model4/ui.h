@@ -17,7 +17,10 @@ void ui_footer(const char *text);
 void ui_status(const char *text);
 /* ui_status(text) then waits for a key. */
 void ui_status_wait(const char *text);
-/* Writes at most width characters of s at row/col and blanks the rest of the width. */
+/* Writes s at row/col in one LS-DOS call (@DSPLY): control characters show as spaces, and characters
+ * outside ASCII as '?'. Not on row 23's last column, where the screen would scroll. */
+void ui_text(uint8_t row, uint8_t col, const char *s);
+/* Writes at most width characters of s at row/col (as ui_text) and blanks the rest of the width. */
 void ui_put_clip(uint8_t row, uint8_t col, uint8_t width, const char *s);
 /* Decimal digits of v at p; returns the end (not NUL-terminated). */
 char *ui_dec(char *p, uint16_t v);

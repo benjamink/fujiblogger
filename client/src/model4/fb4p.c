@@ -1,5 +1,5 @@
-/* fb4p.c -- FujiBlogger for the TRS-80 Model 4/4P: main menu, post list and viewer, new posts, network
- * status, configuration.
+/* fb4p.c -- FujiBlogger for the TRS-80 Model 4/4P: main menu, posts (list, read, write, edit, publish,
+ * delete), stats, network status, configuration.
  * Talks to the FujiBlogger server through a FujiNet (net.h: fujinet-nio or FujiNet's RS-232 firmware);
  * JSON fields are picked out by the FujiNet (JSON Pointer queries), as the Apple II client does. */
 #include <string.h>
@@ -30,11 +30,14 @@ static uint8_t post_count;
 #define CAT_MAX    30
 
 static uint8_t body_truncated;
-static char new_title[TITLE_MAX + 1];
-static char new_cat[CAT_MAX + 1];
-static char new_id[ID_LEN + 1];      /* a post created by a save that did not finish */
-static uint16_t new_saved;           /* how much of the text it has */
-static uint16_t new_seq;             /* the next /append sequence number */
+/* The post being written: new (no id until the first save creates it) or edited */
+static char post_title[TITLE_MAX + 1];
+static char post_cat[CAT_MAX + 1];
+static char post_id[ID_LEN + 1];
+static uint8_t post_new;
+static uint8_t sending;              /* a save stopped part way: the server has the first `sent` bytes */
+static uint16_t sent;
+static uint16_t seq;                 /* the next /append sequence number */
 static char json[2 * (TITLE_MAX + CAT_MAX) + 80];
 
 /* ---- server requests ---- */
@@ -277,55 +280,9 @@ static void view_post(uint8_t i)
     }
 }
 
-static void list_draw_all(list_t *l)
-{
-    char *p;
-    ui_frame("POSTS", "BREAK: Back");
-    p = ui_dec(line, post_count);
-    strcpy(p, post_count == 1 ? " post   (* = published)" : " posts   (* = published)");
-    con_put(UI_TOP - 1, 1, line);
-    ui_footer("Up/Down: move   SHIFT+Up/Down: page   ENTER: read   BREAK: back");
-    if (post_count == 0) {
-        ui_status("No posts yet.");
-        return;
-    }
-    ui_status("");
-    list_draw(l);
-}
+/* ---- writing posts ---- */
 
-static void list_posts(void)
-{
-    list_t l;
-    int key;
-
-    ui_frame("POSTS", "BREAK: Back");
-    ui_status("Loading posts...");
-    if (!load_posts()) {
-        con_getkey();
-        return;
-    }
-    l.row = UI_TOP; l.col = 1; l.width = 77; l.height = 17;
-    l.count = post_count; l.sel = 0; l.top = 0;
-    l.item = post_row; l.ctx = 0; l.inactive = 0;
-    list_draw_all(&l);
-    for (;;) {
-        key = con_getkey();
-        if (key == KEY_BREAK || key == 'q' || key == 'Q')
-            return;
-        if (!post_count)
-            continue;
-        if (key == KEY_ENTER) {
-            view_post((uint8_t) l.sel);
-            list_draw_all(&l);
-            continue;
-        }
-        list_key_draw(&l, key);
-    }
-}
-
-/* ---- new post ---- */
-
-/* s into p as a JSON string's characters (only ASCII is typed on the 4); returns the end */
+/* s into p as a JSON string's characters; returns the end */
 static char *json_str(char *p, const char *s)
 {
     while (*s) {
@@ -336,77 +293,383 @@ static char *json_str(char *p, const char *s)
     return p;
 }
 
-/* The editor's F1: creates the post as a draft (PUT /api/posts, title and category, no text), then
- * sends the text APPEND bytes a request (PUT /api/posts/<id>/append, "<seq>\n<text>"), as the Apple II
- * client does. When a save stops part way, the draft keeps what arrived; the next F1 sends the rest
- * if the text before that point was not changed, and otherwise saves a new post. */
-static uint8_t save_new(void)
+/* The editor's F1. The title and category go first with no text: PUT /api/posts creates a new post (as
+ * a draft), PUT /api/posts/<id> updates one and empties its text. Then the text goes APPEND bytes a
+ * request (PUT /api/posts/<id>/append, "<seq>\n<text>"), as the Apple II client sends it. When a save
+ * stops part way the server has the start of the text; the next F1 sends the rest, or, if the text
+ * before that point was changed, starts again. */
+static uint8_t save_post(void)
 {
     char *p;
     uint16_t n;
 
-    if (new_id[0] && ed_changed_from < new_saved)
-        new_id[0] = 0;
-    if (!new_id[0]) {
+    if (sending && ed_changed_from < sent)
+        sending = 0;
+    if (!sending) {
         strcpy(json, "{\"title\":\"");
-        p = json_str(json + strlen(json), new_title);
+        p = json_str(json + strlen(json), post_title);
         strcpy(p, "\",\"markdown_body\":\"\",\"category\":\"");
-        p = json_str(p + strlen(p), new_cat);
-        strcpy(p, "\",\"published\":false}");
-        if (!put("/api/posts", (uint8_t *) json, strlen(json), 0, 0, "Could not save"))
+        p = json_str(p + strlen(p), post_cat);
+        strcpy(p, post_id[0] ? "\"}" : "\",\"published\":false}");
+        strcpy(line, "/api/posts");
+        if (post_id[0]) {
+            strcat(line, "/");
+            strcat(line, post_id);
+        }
+        if (!put(line, (uint8_t *) json, strlen(json), 0, 0, "Could not save"))
             return 0;
         query("/id");
         net_close();
-        if (!val[0] || strlen(val) > ID_LEN) {
-            ui_status("Could not save: the server sent no post id");
-            return 0;
+        if (!post_id[0]) {
+            if (!val[0] || strlen(val) > ID_LEN) {
+                ui_status("Could not save: the server sent no post id");
+                return 0;
+            }
+            strcpy(post_id, val);
         }
-        strcpy(new_id, val);
-        new_saved = 0;
-        new_seq = 0;
+        sending = 1;
+        sent = 0;
+        seq = 0;
     }
-    while (new_saved < doc_len) {
-        n = doc_len - new_saved;
+    while (sent < doc_len) {
+        n = doc_len - sent;
         if (n > APPEND)
             n = APPEND;
         strcpy(line, "/api/posts/");               /* put() copies the path before it uses line */
-        strcat(line, new_id);
+        strcat(line, post_id);
         strcat(line, "/append");
-        p = ui_dec(json, new_seq);                 /* the "<seq>\n" prefix */
+        p = ui_dec(json, seq);                     /* the "<seq>\n" prefix */
         *p++ = '\n';
-        if (!put(line, (uint8_t *) json, p - json, doc + new_saved, n, "Saved in part; F1 sends the rest"))
+        if (!put(line, (uint8_t *) json, p - json, doc + sent, n, "Saved in part; F1 sends the rest"))
             return 0;
         net_close();
-        new_saved += n;
-        new_seq++;
+        sent += n;
+        seq++;
         ed_changed_from = DOC_ALL;                 /* later edits are measured against what was sent */
     }
-    new_id[0] = 0;
-    ui_status_wait("Saved as a draft. Press any key.");
+    sending = 0;
+    ui_status_wait(post_new ? "Saved as a draft. Press any key." : "Saved. Press any key.");
     return 1;
 }
 
-static void new_post(void)
+/* Title and category, then the editor. Returns 1 when the post was saved. */
+static uint8_t write_post(const char *heading)
 {
-    ui_frame("NEW POST", "BREAK: Back");
+    static char was[TITLE_MAX + CAT_MAX + 2];
+    uint8_t changed;
+
+    strcpy(was, post_title);
+    strcat(was, "\n");
+    strcat(was, post_cat);
+    ui_frame(heading, "BREAK: Back");
     con_put(UI_TOP, 2, "Title:");
+    ui_put_clip(UI_TOP, 13, 66, post_title);
     con_put(UI_TOP + 2, 2, "Category:");
+    ui_put_clip(UI_TOP + 2, 13, 40, post_cat);
     ui_footer("ENTER: next   BREAK: cancel   Left: delete   SHIFT+Left: clear");
-    new_title[0] = 0;
-    new_cat[0] = 0;
     for (;;) {
-        if (!field_edit(new_title, TITLE_MAX, UI_TOP, 13, 66))
-            return;
-        if (new_title[0])
+        if (!field_edit(post_title, TITLE_MAX, UI_TOP, 13, 66))
+            return 0;
+        if (post_title[0])
             break;
         ui_status("A post needs a title.");
     }
     ui_status("");
-    if (!field_edit(new_cat, CAT_MAX, UI_TOP + 2, 13, 40))
-        return;
+    if (!field_edit(post_cat, CAT_MAX, UI_TOP + 2, 13, 40))
+        return 0;
+    strcpy(json, post_title);                      /* did the title or category change? */
+    strcat(json, "\n");
+    strcat(json, post_cat);
+    changed = strcmp(json, was) != 0;
+    sending = 0;
+    return editor(post_title, save_post, changed);
+}
+
+static void new_post(void)
+{
+    post_title[0] = 0;
+    post_cat[0] = 0;
+    post_id[0] = 0;
+    post_new = 1;
     doc_len = 0;
-    new_id[0] = 0;
-    editor(new_title, save_new);
+    write_post("NEW POST");
+}
+
+/* Edits post i of the list; returns 1 when it was saved */
+static uint8_t edit_post(uint8_t i)
+{
+    ui_frame("EDIT POST", "BREAK: Back");
+    ui_put_clip(2, 1, DOC_WIDTH, titles[i]);
+    ui_status("Loading the post...");
+    strcpy(line, "/api/posts/");
+    strcat(line, ids[i]);
+    strcat(line, "/markdown");
+    if (!get(line, 0, "Could not load the post")) {
+        con_getkey();
+        return 0;
+    }
+    query("/title");
+    if (strlen(val) > TITLE_MAX) {
+        net_close();
+        ui_status_wait("Its title is too long to edit here. Press any key.");
+        return 0;
+    }
+    strcpy(post_title, val);
+    query("/category");
+    net_close();
+    if (strlen(val) > CAT_MAX) {
+        ui_status_wait("Its category is too long to edit here. Press any key.");
+        return 0;
+    }
+    strcpy(post_cat, val);
+    if (!fetch_body(ids[i])) {
+        con_getkey();
+        return 0;
+    }
+    if (body_truncated) {
+        ui_status_wait("It is over 8K: it can be read here, not edited. Press any key.");
+        return 0;
+    }
+    strcpy(post_id, ids[i]);
+    post_new = 0;
+    return write_post("EDIT POST");
+}
+
+/* Publishes or unpublishes post i of the list */
+static void toggle_publish(uint8_t i)
+{
+    strcpy(line, "/api/posts/");
+    strcat(line, ids[i]);
+    strcat(line, "/publish");
+    strcpy(json, published[i] ? "{\"published\":false}" : "{\"published\":true}");
+    ui_status(published[i] ? "Unpublishing..." : "Publishing...");
+    if (!put(line, (uint8_t *) json, strlen(json), 0, 0, "Could not change it"))
+        return;
+    net_close();
+    published[i] = !published[i];
+    ui_status(published[i] ? "Published." : "Now a draft.");
+}
+
+/* Deletes post i of the list, once confirmed; returns 1 when it was deleted */
+static uint8_t delete_post(uint8_t i)
+{
+    int key;
+    strcpy(line, "Delete \"");
+    strncat(line, titles[i], 50);
+    strcat(line, "\"? Y/N");
+    ui_status(line);
+    key = con_getkey();
+    if (key != 'y' && key != 'Y') {
+        ui_status("");
+        return 0;
+    }
+    strcpy(line, "/api/posts/");
+    strcat(line, ids[i]);
+    strcat(line, "/delete");
+    ui_status("Deleting...");
+    if (!put(line, (uint8_t *) "{}", 2, 0, 0, "Could not delete it"))
+        return 0;
+    net_close();
+    return 1;
+}
+
+/* ---- the post list ---- */
+
+static void list_draw_all(list_t *l, const char *footer)
+{
+    char *p;
+    ui_frame("POSTS", "BREAK: Back");
+    p = ui_dec(line, post_count);
+    strcpy(p, post_count == 1 ? " post   (* = published)" : " posts   (* = published)");
+    con_put(UI_TOP - 1, 1, line);
+    ui_footer(footer);
+    if (post_count == 0) {
+        ui_status("No posts yet.");
+        return;
+    }
+    ui_status("");
+    list_draw(l);
+}
+
+/* The posts; ENTER does `action` (R read, E edit, P publish, D delete), the letters do the others */
+static void list_posts(char action)
+{
+    static const char *const footers[] = {
+        "ENTER: read   E: edit   P: publish/unpublish   D: delete   BREAK: back",
+        "ENTER: edit   R: read   P: publish/unpublish   D: delete   BREAK: back",
+        "ENTER: publish/unpublish   R: read   E: edit   D: delete   BREAK: back",
+        "ENTER: delete   R: read   E: edit   P: publish/unpublish   BREAK: back"
+    };
+    const char *footer;
+    list_t l;
+    int key;
+    uint8_t reload = 1;
+
+    footer = footers[0];
+    if (action == 'E') footer = footers[1];
+    if (action == 'P') footer = footers[2];
+    if (action == 'D') footer = footers[3];
+    l.row = UI_TOP; l.col = 1; l.width = 77; l.height = 17;
+    l.sel = 0; l.top = 0;
+    l.item = post_row; l.ctx = 0; l.inactive = 0;
+    for (;;) {
+        if (reload) {
+            ui_frame("POSTS", "BREAK: Back");
+            ui_status("Loading posts...");
+            if (!load_posts()) {
+                con_getkey();
+                return;
+            }
+            l.count = post_count;
+            if (l.sel >= post_count)
+                l.sel = post_count ? post_count - 1 : 0;
+            if (l.top > l.sel)
+                l.top = l.sel;
+            reload = 0;
+        }
+        list_draw_all(&l, footer);
+        for (;;) {
+            key = con_getkey();
+            if (key == KEY_BREAK || key == 'q' || key == 'Q')
+                return;
+            if (!post_count)
+                continue;
+            if (key == KEY_ENTER)
+                key = action;
+            if (key >= 'a' && key <= 'z')
+                key -= 32;
+            if (key == 'R') {
+                view_post((uint8_t) l.sel);
+                break;
+            }
+            if (key == 'E') {
+                reload = edit_post((uint8_t) l.sel);
+                break;
+            }
+            if (key == 'P') {
+                toggle_publish((uint8_t) l.sel);
+                list_draw_row(&l, l.sel - l.top);
+                continue;
+            }
+            if (key == 'D') {
+                reload = delete_post((uint8_t) l.sel);
+                if (reload)
+                    break;
+                continue;
+            }
+            list_key_draw(&l, key);
+        }
+    }
+}
+
+/* ---- stats ---- */
+
+static uint16_t num(const char *pointer)
+{
+    uint16_t v = 0;
+    const char *p;
+    query(pointer);
+    for (p = val; *p >= '0' && *p <= '9'; p++)
+        v = v * 10 + (*p - '0');
+    return v;
+}
+
+/* "<label><n>  ****" in line: a bar of n stars, scaled so `most` fills `width` */
+static void bar(const char *label, uint16_t n, uint16_t most, uint8_t width)
+{
+    char *p;
+    uint16_t k;
+    strcpy(line, label);
+    p = line + strlen(line);
+    p = ui_dec(p, n);                              /* the count as given, before any scaling */
+    *p++ = ' ';
+    *p++ = ' ';
+    while (most > 2000) {                          /* keep n * width within 16 bits */
+        n >>= 1;
+        most >>= 1;
+    }
+    k = most ? n * width / most : 0;
+    if (n && !k)
+        k = 1;
+    while (k--)
+        *p++ = '*';
+    *p = 0;
+}
+
+static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+
+static void stats(void)
+{
+    static uint16_t per_month[12];
+    uint16_t most = 0, count, i;
+    char *p;
+    static char label[24];
+
+    ui_frame("STATS", "BREAK: Back");
+    ui_status("Loading...");
+    if (!get("/api/stats", 0, "Could not load the stats")) {
+        con_getkey();
+        return;
+    }
+    p = line;
+    strcpy(p, "Posts: ");
+    p = ui_dec(p + 7, num("/total_posts"));
+    strcpy(p, "   Categories: ");
+    p = ui_dec(p + 15, num("/total_categories"));
+    strcpy(p, "   Average size: ");
+    p = ui_dec(p + 17, num("/avg_bytes"));
+    strcpy(p, " bytes");
+    ui_text(UI_TOP, 2, line);
+
+    /* posts each month, left; categories, right */
+    p = line;
+    strcpy(p, "Posts in ");
+    p = ui_dec(p + 9, num("/year"));
+    *p = 0;
+    ui_text(UI_TOP + 2, 2, line);
+    for (i = 0; i < 12; i++) {
+        strcpy(sel, "/posts_per_month/");
+        *ui_dec(sel + 17, i) = 0;
+        per_month[i] = num(sel);
+        if (per_month[i] > most)
+            most = per_month[i];
+    }
+    for (i = 0; i < 12; i++) {
+        memcpy(label, months + i * 3, 3);
+        strcpy(label + 3, " ");
+        bar(label, per_month[i], most, 25);
+        ui_text(UI_TOP + 3 + i, 2, line);
+    }
+    ui_text(UI_TOP + 2, 42, "Categories");
+    most = 0;
+    for (count = 0; count < 15; count++) {
+        strcpy(sel, "/categories/");
+        p = ui_dec(sel + 12, count);
+        strcpy(p, "/count");
+        i = num(sel);
+        if (!i)
+            break;
+        if (i > most)
+            most = i;
+        strcpy(p, "/name");
+        query(sel);
+        val[15] = 0;
+        strcpy(label, val);
+        strcat(label, "               ");
+        label[16] = 0;
+        bar(label, i, most, 16);
+        ui_text(UI_TOP + 3 + count, 42, line);
+    }
+    net_close();
+    if (!count)
+        ui_text(UI_TOP + 3, 42, "(none)");
+    ui_footer("BREAK: back");
+    ui_status("");
+    for (;;) {
+        i = con_getkey();
+        if (i == KEY_BREAK || i == 'q' || i == 'Q')
+            return;
+    }
 }
 
 /* ---- network status ---- */
@@ -529,8 +792,12 @@ int main(void)
 
     for (;;) {
         switch (main_menu(&last)) {
-        case '1': list_posts();     break;
+        case '1': list_posts('R');  break;
         case '2': new_post();       break;
+        case '3': list_posts('E');  break;
+        case '4': list_posts('P');  break;
+        case '5': list_posts('D');  break;
+        case '6': stats();          break;
         case '7': network_status(); break;
         case '8': configuration();  break;
         case 'Q': con_clear(); return 0;

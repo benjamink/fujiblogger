@@ -237,7 +237,7 @@ static const char *const help[] = {
 };
 #define HELP_N 12
 
-uint8_t editor(const char *title, uint8_t (*save)(void))
+uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
 {
     uint16_t line, i;
     uint8_t moved;
@@ -247,11 +247,11 @@ uint8_t editor(const char *title, uint8_t (*save)(void))
     ui_put_clip(2, 1, DOC_WIDTH, title);
     ui_footer("F1: save   BREAK: leave   F3: keys   SHIFT+CLEAR: delete back   CTL+D: delete");
     doc_wrap_all();
-    cur = doc_len;
+    cur = 0;
     top = 0;
     want_col = 0;
     ed_changed_from = DOC_ALL;
-    changed = 0;
+    changed = start_changed;
     shown = 0;
     memset(row_len, 0, ROWS);
     d_full = 1;

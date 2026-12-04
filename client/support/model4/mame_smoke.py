@@ -6,7 +6,7 @@
   <- FUJIBLOG/CMD under LS-DOS 6.3.1.
 
 Checks: configuration (URL and key typed in, saved in the FujiNet's appkeys), the post list, reading a
-post, writing a new one in the editor and saving it,
+post, writing a new one in the editor and saving it, editing, publishing and deleting it, stats,
 Network Status (ping and key), quit, and that a second start reads the saved settings back.
 
 Run by `make model4-smoke [FUJINET=fujinet]` from client/. Needs mame, uv, and the
@@ -105,11 +105,23 @@ def put_post(base, title, published, markdown="# hi"):
     return json.loads(urllib.request.urlopen(req).read())
 
 
-def type_slowly(mame, text, gap=0.12):
-    """One key at a time, about as fast as a quick typist (Mame4PSmoke reads each in time). MAME's
-    natural keyboard types a longer text at 20 keys a second, each held only briefly."""
+# The 4P keys for the characters the test types (measured with nio-config's keyprobe in MAME)
+KEYS = {" ": "Space", "\n": "Enter", ".": ". >", ",": ", <", "#": "Left Shift+3", "(": "Left Shift+8",
+        ")": "Left Shift+9"}
+
+
+def type_slowly(mame, text, gap=0.25):
+    """Types text the way a person does, a key at a time, each held down for 12 frames (MAME's
+    natural keyboard holds its keys much more briefly, and LS-DOS only sees a key while it is held;
+    Mame4PSmoke reads each press in time)."""
     for ch in text:
-        mame.type(ch)
+        if ch.isalpha():
+            key = ("Left Shift+" + ch) if ch.isupper() else ch.upper()
+        elif ch.isdigit():
+            key = ch
+        else:
+            key = KEYS[ch]
+        mame.press(key)
         time.sleep(gap)
 
 
@@ -283,6 +295,68 @@ def main():
         got = urllib.request.urlopen(base + "/api/posts/%s/body" % mine[0]["id"]).read().decode()
         assert got == expected, (got, expected)
         print("  ok: the server has the post as typed (%d bytes)" % len(got))
+
+        def server_post(title):
+            posts = json.loads(urllib.request.urlopen(base + "/api/posts/summaries?key=" + KEY).read())
+            found = [p for p in posts if p["title"] == title]
+            return found[0] if found else None
+
+        def selected_row(text, timeout=30):
+            end = time.time() + timeout
+            while time.time() < end:
+                rows = [r for r in mame.screen().splitlines() if r.startswith(" >")]
+                if rows and text in rows[0]:
+                    return
+                time.sleep(0.5)
+            raise AssertionError("the selected post is not %r; screen was:\n%s" % (text, mame.screen()))
+
+        print("edit post")
+        menu(mame, "3")
+        check(mame, "ENTER: edit")
+        selected_row("From the 4P")                        # the newest post is first
+        mame.type("\n")
+        check(mame, "EDIT POST")
+        check(mame, "BREAK: cancel")                       # the form, once the post has loaded
+        type_slowly(mame, " (edited)\n")                  # added to the end of the title
+        time.sleep(1)
+        mame.type("\n")                                   # the category as it was
+        check(mame, "F1: save")
+        type_slowly(mame, "Edited. ")                      # at the start of the text
+        check(mame, "Edited. # From the 4P")
+        mame.press("F1")
+        check(mame, "Saved. Press any key", 120)
+        mame.type(" ")
+        check(mame, "From the 4P (edited)")
+        post = server_post("From the 4P (edited)")
+        assert post, "the edited title is not on the server"
+        got = urllib.request.urlopen(base + "/api/posts/%s/body" % post["id"]).read().decode()
+        assert got == "Edited. " + expected, got
+        print("  ok: the server has the edited title and text")
+
+        print("publish")
+        check(mame, "ENTER: edit")
+        selected_row("From the 4P (edited)")
+        mame.type("p")
+        check(mame, "Published.")
+        selected_row("* From the 4P (edited)")
+        assert server_post("From the 4P (edited)")["published"], "not published on the server"
+        print("  ok: published on the server")
+
+        print("delete")
+        mame.type("d")
+        check(mame, "Y/N")
+        mame.type("y")
+        check(mame, "2 posts")
+        assert server_post("From the 4P (edited)") is None, "still on the server"
+        print("  ok: gone from the server")
+        mame.press("Break")
+
+        print("stats")
+        menu(mame, "6")
+        check(mame, "Posts: 2   Categories: 1")
+        check(mame, "retro")
+        check(mame, "Posts in")
+        mame.press("Break")
         check(mame, "MAIN MENU")
 
         print("network status")

@@ -1,5 +1,5 @@
-/* fb4p.c -- FujiBlogger for the TRS-80 Model 4/4P: main menu, post list and viewer, network status,
- * configuration.
+/* fb4p.c -- FujiBlogger for the TRS-80 Model 4/4P: main menu, post list and viewer, new posts, network
+ * status, configuration.
  * Talks to the FujiBlogger server through a FujiNet (net.h: fujinet-nio or FujiNet's RS-232 firmware);
  * JSON fields are picked out by the FujiNet (JSON Pointer queries), as the Apple II client does. */
 #include <string.h>
@@ -7,6 +7,8 @@
 #include "ui_widgets.h"
 #include "net.h"
 #include "settings.h"
+#include "doc.h"
+#include "editor.h"
 
 #define MAX_POSTS 20
 #define ID_LEN    36
@@ -21,18 +23,19 @@ static char titles[MAX_POSTS][TITLE_MAX + 1];
 static uint8_t published[MAX_POSTS];
 static uint8_t post_count;
 
-/* A post's Markdown, as UTF-8 bytes, and where each screen line of it starts once wrapped */
-#define BODY_MAX   8192
 #define SLICE      480              /* characters asked for per request (the server counts characters) */
+#define APPEND     512              /* bytes sent per /append request */
 #define VIEW_TOP   3                /* first text row */
 #define VIEW_ROWS  18               /* rows 3-20 */
-#define VIEW_WIDTH 78
-#define MAX_LINES  700
-static uint8_t body[BODY_MAX];
-static uint16_t body_len;
+#define CAT_MAX    30
+
 static uint8_t body_truncated;
-static uint16_t line_start[MAX_LINES];
-static uint16_t line_count;
+static char new_title[TITLE_MAX + 1];
+static char new_cat[CAT_MAX + 1];
+static char new_id[ID_LEN + 1];      /* a post created by a save that did not finish */
+static uint16_t new_saved;           /* how much of the text it has */
+static uint16_t new_seq;             /* the next /append sequence number */
+static char json[2 * (TITLE_MAX + CAT_MAX) + 80];
 
 /* ---- server requests ---- */
 
@@ -75,6 +78,30 @@ static uint8_t get(const char *path, uint8_t with_key, const char *what)
             return 1;
         net_close();
     }
+    report(what, r);
+    return 0;
+}
+
+/* PUT path (with the key), the body a then b; when the server answers 2xx the request stays open
+ * for queries. */
+static uint8_t put(const char *path, const uint8_t *a, uint16_t an, const uint8_t *b, uint16_t bn,
+                   const char *what)
+{
+    uint8_t r;
+    mkurl(path, 1);
+    r = net_open(NET_PUT, url, an + bn);
+    if (r != NET_OK) {
+        report(what, r);
+        return 0;
+    }
+    r = net_write(a, an);
+    if (r == NET_OK && bn)
+        r = net_write(b, bn);
+    if (r == NET_OK)
+        r = net_result();
+    if (r == NET_OK)
+        return 1;
+    net_close();
     report(what, r);
     return 0;
 }
@@ -130,10 +157,9 @@ static const char *post_row(uint16_t i, void *ctx)
 
 /* ---- post viewer ---- */
 
-/* A UTF-8 continuation byte: part of the character before it */
 #define CONT(c) (((c) & 0xC0) == 0x80)
 
-/* Fetches post `id`'s Markdown into body, SLICE characters a request (/api/posts/<id>/body?offset=&len=),
+/* Fetches post `id`'s Markdown into doc, SLICE characters a request (/api/posts/<id>/body?offset=&len=),
  * as the Apple II client does: a slice shorter than asked for is the last. */
 static uint8_t fetch_body(const char *id)
 {
@@ -141,7 +167,7 @@ static uint8_t fetch_body(const char *id)
     int16_t r;
     char *p;
 
-    body_len = 0;
+    doc_len = 0;
     body_truncated = 0;
     for (;;) {
         /* the path is built in line; get() copies it into url before it can use line for a message */
@@ -155,19 +181,19 @@ static uint8_t fetch_body(const char *id)
         *p = 0;
         if (!get(line, 0, "Could not load the post"))
             return 0;
-        r = net_read(body + body_len, BODY_MAX - body_len);
+        r = net_read(doc + doc_len, DOC_MAX - doc_len);
         net_close();
         if (r < 0) {
             ui_status("Could not read the post");
             return 0;
         }
         got = r;
-        for (n = 0, i = body_len; i < body_len + got; i++)
-            if (!CONT(body[i]))
+        for (n = 0, i = doc_len; i < doc_len + got; i++)
+            if (!CONT(doc[i]))
                 n++;
-        body_len += got;
+        doc_len += got;
         chars += n;
-        if (body_len == BODY_MAX) {
+        if (doc_len == DOC_MAX) {
             body_truncated = 1;
             break;
         }
@@ -177,59 +203,6 @@ static uint8_t fetch_body(const char *id)
     return 1;
 }
 
-/* Word-wraps body into line_start: a line ends at a newline, or at the last space that keeps it within
- * VIEW_WIDTH characters (a long word is cut). */
-static void wrap_body(void)
-{
-    uint16_t p = 0, q, last_space;
-    uint8_t col, c;
-
-    line_count = 0;
-    while (p < body_len && line_count < MAX_LINES) {
-        line_start[line_count++] = p;
-        col = 0;
-        last_space = 0;
-        for (q = p; q < body_len && body[q] != '\n'; q++) {
-            c = body[q];
-            if (CONT(c) || c == '\r')
-                continue;
-            if (col == VIEW_WIDTH)
-                break;
-            col++;
-            if (c == ' ')
-                last_space = q;
-        }
-        if (q >= body_len)
-            break;
-        if (body[q] == '\n')
-            p = q + 1;
-        else if (last_space > p)
-            p = last_space + 1;
-        else
-            p = q;
-    }
-}
-
-/* Screen line i into `line`: the 4's character set is ASCII (80h-BFh are block graphics), so any other
- * character shows as '?'. Padded to VIEW_WIDTH. */
-static void view_line(uint16_t i)
-{
-    uint16_t q = line_start[i];
-    uint16_t end = i + 1 < line_count ? line_start[i + 1] : body_len;
-    uint8_t col = 0, c;
-
-    while (q < end && col < VIEW_WIDTH) {
-        c = body[q++];
-        if (c == '\n')
-            break;
-        if (CONT(c) || c == '\r')
-            continue;
-        line[col++] = c >= 0x80 ? '?' : c < 0x20 ? ' ' : c;
-    }
-    memset(line + col, ' ', VIEW_WIDTH - col);
-    line[VIEW_WIDTH] = 0;
-}
-
 static void view_draw(uint16_t top)
 {
     uint8_t r;
@@ -237,24 +210,24 @@ static void view_draw(uint16_t top)
     uint16_t last;
 
     for (r = 0; r < VIEW_ROWS; r++) {
-        if (top + r < line_count)
-            view_line(top + r);
+        if (top + r < doc_lines)
+            doc_text(top + r, line);
         else {
-            memset(line, ' ', VIEW_WIDTH);
-            line[VIEW_WIDTH] = 0;
+            memset(line, ' ', DOC_WIDTH);
+            line[DOC_WIDTH] = 0;
         }
-        con_put(VIEW_TOP + r, 1, line);
+        ui_text(VIEW_TOP + r, 1, line);
     }
     last = top + VIEW_ROWS;
-    if (last > line_count)
-        last = line_count;
+    if (last > doc_lines)
+        last = doc_lines;
     p = line;
     strcpy(p, "Lines ");
-    p = ui_dec(p + 6, line_count ? top + 1 : 0);
+    p = ui_dec(p + 6, top + 1);
     *p++ = '-';
     p = ui_dec(p, last);
     strcpy(p, " of ");
-    p = ui_dec(p + 4, line_count);
+    p = ui_dec(p + 4, doc_lines);
     *p = 0;
     if (body_truncated)
         strcat(line, "   (only the first 8K is shown)");
@@ -268,20 +241,22 @@ static void view_post(uint8_t i)
     int key;
 
     ui_frame("VIEW POST", "BREAK: Back");
-    ui_put_clip(2, 1, VIEW_WIDTH, titles[i]);
+    ui_put_clip(2, 1, DOC_WIDTH, titles[i]);
     ui_status("Loading the post...");
     if (!fetch_body(ids[i])) {
         con_getkey();
         return;
     }
-    wrap_body();
-    max_top = line_count > VIEW_ROWS ? line_count - VIEW_ROWS : 0;
-    ui_footer("Up/Down: scroll   SHIFT+Up/Down: page   BREAK: back");
-    if (body_len == 0) {
+    if (doc_len == 0) {
         ui_status("This post has no text.");
         con_getkey();
         return;
     }
+    doc_wrap_all();
+    if (doc_lines > 1 && doc_line[doc_lines - 1] == doc_len)
+        doc_lines--;                               /* the empty line after a final newline */
+    max_top = doc_lines > VIEW_ROWS ? doc_lines - VIEW_ROWS : 0;
+    ui_footer("Up/Down: scroll   SHIFT+Up/Down: page   BREAK: back");
     for (;;) {
         view_draw(top);
         for (;;) {
@@ -346,6 +321,92 @@ static void list_posts(void)
         }
         list_key_draw(&l, key);
     }
+}
+
+/* ---- new post ---- */
+
+/* s into p as a JSON string's characters (only ASCII is typed on the 4); returns the end */
+static char *json_str(char *p, const char *s)
+{
+    while (*s) {
+        if (*s == '"' || *s == '\\')
+            *p++ = '\\';
+        *p++ = *s++;
+    }
+    return p;
+}
+
+/* The editor's F1: creates the post as a draft (PUT /api/posts, title and category, no text), then
+ * sends the text APPEND bytes a request (PUT /api/posts/<id>/append, "<seq>\n<text>"), as the Apple II
+ * client does. When a save stops part way, the draft keeps what arrived; the next F1 sends the rest
+ * if the text before that point was not changed, and otherwise saves a new post. */
+static uint8_t save_new(void)
+{
+    char *p;
+    uint16_t n;
+
+    if (new_id[0] && ed_changed_from < new_saved)
+        new_id[0] = 0;
+    if (!new_id[0]) {
+        strcpy(json, "{\"title\":\"");
+        p = json_str(json + strlen(json), new_title);
+        strcpy(p, "\",\"markdown_body\":\"\",\"category\":\"");
+        p = json_str(p + strlen(p), new_cat);
+        strcpy(p, "\",\"published\":false}");
+        if (!put("/api/posts", (uint8_t *) json, strlen(json), 0, 0, "Could not save"))
+            return 0;
+        query("/id");
+        net_close();
+        if (!val[0] || strlen(val) > ID_LEN) {
+            ui_status("Could not save: the server sent no post id");
+            return 0;
+        }
+        strcpy(new_id, val);
+        new_saved = 0;
+        new_seq = 0;
+    }
+    while (new_saved < doc_len) {
+        n = doc_len - new_saved;
+        if (n > APPEND)
+            n = APPEND;
+        strcpy(line, "/api/posts/");               /* put() copies the path before it uses line */
+        strcat(line, new_id);
+        strcat(line, "/append");
+        p = ui_dec(json, new_seq);                 /* the "<seq>\n" prefix */
+        *p++ = '\n';
+        if (!put(line, (uint8_t *) json, p - json, doc + new_saved, n, "Saved in part; F1 sends the rest"))
+            return 0;
+        net_close();
+        new_saved += n;
+        new_seq++;
+        ed_changed_from = DOC_ALL;                 /* later edits are measured against what was sent */
+    }
+    new_id[0] = 0;
+    ui_status_wait("Saved as a draft. Press any key.");
+    return 1;
+}
+
+static void new_post(void)
+{
+    ui_frame("NEW POST", "BREAK: Back");
+    con_put(UI_TOP, 2, "Title:");
+    con_put(UI_TOP + 2, 2, "Category:");
+    ui_footer("ENTER: next   BREAK: cancel   Left: delete   SHIFT+Left: clear");
+    new_title[0] = 0;
+    new_cat[0] = 0;
+    for (;;) {
+        if (!field_edit(new_title, TITLE_MAX, UI_TOP, 13, 66))
+            return;
+        if (new_title[0])
+            break;
+        ui_status("A post needs a title.");
+    }
+    ui_status("");
+    if (!field_edit(new_cat, CAT_MAX, UI_TOP + 2, 13, 40))
+        return;
+    doc_len = 0;
+    new_id[0] = 0;
+    editor(new_title, save_new);
 }
 
 /* ---- network status ---- */
@@ -469,6 +530,7 @@ int main(void)
     for (;;) {
         switch (main_menu(&last)) {
         case '1': list_posts();     break;
+        case '2': new_post();       break;
         case '7': network_status(); break;
         case '8': configuration();  break;
         case 'Q': con_clear(); return 0;

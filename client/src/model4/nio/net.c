@@ -48,6 +48,7 @@ uint16_t nio_len, nio_rlen;
 
 static uint8_t req[CHUNK + 16];
 static uint16_t handle;
+static uint16_t wr_off;         /* where the next net_write goes in the request body */
 static uint8_t transport_failed;
 
 /*
@@ -167,6 +168,7 @@ uint8_t net_open(uint8_t method, const char *url, uint16_t body_len)
 {
     uint8_t *q = req;
     transport_failed = 0;
+    wr_off = 0;
     *q++ = 1; *q++ = method; *q++ = 0x02 | 0x08;   /* version, method, follow_redirects | allow_evict */
     q = putstr(q, url);
     q = put16(q, 0);                               /* no request headers */
@@ -186,13 +188,14 @@ uint8_t net_write(const uint8_t *data, uint16_t len)
         n = len - off;
         if (n > CHUNK) n = CHUNK;
         q = puthdr(req);
-        q = put16(q, off); q = put16(q, 0);
+        q = put16(q, wr_off + off); q = put16(q, 0);
         q = put16(q, n);
         memcpy(q, data + off, n);
         if (!call(CMD_WRITE, (q - req) + n) || nio_rlen < 12)
             return transport_failed ? NET_NOFUJINET : NET_FAILED;
         off += le16(nio_rptr + 10);                /* writtenLen */
     }
+    wr_off += len;
     return NET_OK;
 }
 

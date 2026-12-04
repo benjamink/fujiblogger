@@ -19,7 +19,7 @@
 #define NET_FAILED    5   /* any other failure */
 
 void net_init(void);
-/* Starts a request. A PUT then needs exactly body_len bytes through net_write. */
+/* Starts a request. A PUT then needs exactly body_len bytes through net_write, in one call or more. */
 uint8_t net_open(uint8_t method, const char *url, uint16_t body_len);
 uint8_t net_write(const uint8_t *data, uint16_t len);
 /* Waits for the response: NET_OK for HTTP 2xx. */

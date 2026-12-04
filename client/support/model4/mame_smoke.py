@@ -5,7 +5,8 @@
        FUJINET=fujinet        fujinet-firmware's PC build for RS-232, 19200 8N1
   <- FUJIBLOG/CMD under LS-DOS 6.3.1.
 
-Checks: configuration (URL and key typed in, saved in the FujiNet's appkeys), the post list,
+Checks: configuration (URL and key typed in, saved in the FujiNet's appkeys), the post list, reading a
+post, writing a new one in the editor and saving it,
 Network Status (ping and key), quit, and that a second start reads the saved settings back.
 
 Run by `make model4-smoke [FUJINET=fujinet]` from client/. Needs mame, uv, and the
@@ -34,17 +35,24 @@ from tools.mame4p import HERE as MAME4P_DIR, Mame4P  # noqa: E402
 from trs80 import dmk, lsdosfs  # noqa: E402
 
 
-class Mame4PNoParity(Mame4P):
-    """FujiNet's RS-232 firmware speaks 8N1; boot-trs80-4p's MAME script sets the pty to 8O1."""
+class Mame4PSmoke(Mame4P):
+    """boot-trs80-4p's MAME, with its script changed in a copy: commands are read every 3 frames, not
+    30, so keys can be typed one at a time at a person's pace (type_slowly); and for FujiNet's RS-232
+    firmware, which speaks 8N1, the pty is not set to odd parity."""
 
     def command(self):
         with open(os.path.join(MAME4P_DIR, "mame4p.lua")) as f:
             lua = f.read()
-        odd = 'setport("RS232_PARITY", 1)'
-        assert odd in lua, "mame4p.lua no longer sets the parity as expected"
-        path = os.path.join(self.tmp, "mame4p-8n1.lua")
+        poll = "if frames % 30 == 0 then"
+        assert poll in lua, "mame4p.lua no longer reads commands as expected"
+        lua = lua.replace(poll, "if frames % 3 == 0 then")
+        if FUJINET == "fujinet":
+            odd = 'setport("RS232_PARITY", 1)'
+            assert odd in lua, "mame4p.lua no longer sets the parity as expected"
+            lua = lua.replace(odd, 'setport("RS232_PARITY", 0)')
+        path = os.path.join(self.tmp, "mame4p-smoke.lua")
         with open(path, "w") as f:
-            f.write(lua.replace(odd, 'setport("RS232_PARITY", 0)'))
+            f.write(lua)
         return [path if a.endswith("mame4p.lua") else a for a in super().command()]
 
 
@@ -97,6 +105,31 @@ def put_post(base, title, published, markdown="# hi"):
     return json.loads(urllib.request.urlopen(req).read())
 
 
+def type_slowly(mame, text, gap=0.12):
+    """One key at a time, about as fast as a quick typist (Mame4PSmoke reads each in time). MAME's
+    natural keyboard types a longer text at 20 keys a second, each held only briefly."""
+    for ch in text:
+        mame.type(ch)
+        time.sleep(gap)
+
+
+def check_row(mame, text, timeout=60):
+    """Waits for a screen row that is exactly text (once stripped)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if any(r.strip() == text for r in mame.screen().splitlines()):
+            print("  ok: row", repr(text))
+            return
+        time.sleep(0.5)
+    raise AssertionError("no row %r; screen was:\n%s" % (text, mame.screen()))
+
+
+def menu(mame, key):
+    """Chooses a main menu item once the menu is reading keys (its last line is drawn)."""
+    check(mame, "1-8 / Q")
+    mame.type(key)
+
+
 def check(mame, text, timeout=60):
     mame.wait_for(text, timeout)
     print("  ok:", text)
@@ -128,7 +161,7 @@ def main():
         with open(disk, "wb") as f:
             f.write(img.to_bytes())
 
-        mame = (Mame4P if FUJINET == "nio" else Mame4PNoParity)(ROMS, disk)
+        mame = Mame4PSmoke(ROMS, disk)
         mame.start()
         mame.wait_for("Date MM/DD/YY", 120)
         mame.type("01/02/26\n")
@@ -144,7 +177,7 @@ def main():
         check(mame, "fujiblogger.example.com")             # nothing saved yet: the default URL
 
         print("configuration")
-        mame.type("8")
+        menu(mame, "8")
         check(mame, "CONFIGURATION")
         mame.type("\n")
         time.sleep(1)
@@ -158,11 +191,11 @@ def main():
         print("no API key yet: the server refuses the post list")
         mame.press("Break")
         check(mame, "MAIN MENU")
-        mame.type("1")
+        menu(mame, "1")
         check(mame, "Could not load posts: check the API key")
         mame.type(" ")
         check(mame, "MAIN MENU")
-        mame.type("8")
+        menu(mame, "8")
         check(mame, "CONFIGURATION")
         mame.press("Down")
         time.sleep(1)
@@ -177,7 +210,7 @@ def main():
         check(mame, base)
 
         print("post list")
-        mame.type("1")
+        menu(mame, "1")
         check(mame, "2 posts")
         check(mame, "* Hello from a Model 4P")
         check(mame, "  A draft")
@@ -201,11 +234,60 @@ def main():
         mame.press("Break")
         check(mame, "ENTER: read")
         mame.press("Break")
+
+        print("new post")
+        menu(mame, "2")
+        check(mame, "NEW POST")
+        mame.type("From the 4P\n")
+        time.sleep(1)
+        mame.type("retro\n")
+        check(mame, "F1: save")
+        type_slowly(mame, "# From the 4P\n\n")
+        check(mame, "# From the 4P")
+        para = ""
+        for i in range(1, 23):                             # 660 characters: two /append requests
+            part = "Typed on a Model 4P, part %02d. " % i
+            para += part
+            type_slowly(mame, part)
+            if i % 2 == 0:
+                check(mame, "part %02d." % i, 120)
+        type_slowly(mame, "\nTeh end.")
+        check_row(mame, "Teh end.")
+        for _ in range(5):                                 # back to just after "Teh"
+            mame.press("Left")
+            time.sleep(0.5)
+        mame.press("Left Shift+Clear")                     # delete back twice: "T end."
+        time.sleep(0.5)
+        mame.press("Left Shift+Clear")
+        check_row(mame, "T end.")
+        type_slowly(mame, "he")                            # "The end."
+        check_row(mame, "The end.")
+        mame.press("Left Shift+Left")                      # start of the line, then CTL+D: "he end."
+        time.sleep(0.5)
+        mame.press("CTL+D")
+        check_row(mame, "he end.")
+        mame.type("T")
+        check_row(mame, "The end.")
+        screen = mame.screen()
+        assert all(len(r.rstrip()) <= 79 for r in screen.splitlines()[3:21]), screen
+        mame.press("F1")
+        check(mame, "Saved as a draft", 120)
+        mame.type("\n")
+        check(mame, "MAIN MENU")
+        expected = "# From the 4P\n\n" + para + "\nThe end."
+        req = urllib.request.Request(base + "/api/posts/summaries?key=" + KEY)
+        posts = json.loads(urllib.request.urlopen(req).read())
+        mine = [p for p in posts if p["title"] == "From the 4P"]
+        assert len(mine) == 1, posts
+        assert not mine[0]["published"], mine
+        got = urllib.request.urlopen(base + "/api/posts/%s/body" % mine[0]["id"]).read().decode()
+        assert got == expected, (got, expected)
+        print("  ok: the server has the post as typed (%d bytes)" % len(got))
         check(mame, "MAIN MENU")
 
         print("network status")
-        mame.type("7")
-        check(mame, "NETWORK STATUS")
+        menu(mame, "7")
+        check(mame, "T: test the server")                  # the footer, drawn last
         mame.type("t")
         check(mame, "accepted")
         screen = mame.screen()
@@ -216,12 +298,12 @@ def main():
         check(mame, "MAIN MENU")
 
         print("quit and start again: settings come back from the FujiNet")
-        mame.type("q")
+        menu(mame, "q")
         check(mame, "LS-DOS Ready")
         mame.type("FUJIBLOG\n")
         check(mame, "MAIN MENU")
         check(mame, base)
-        mame.type("1")
+        menu(mame, "1")
         check(mame, "* Hello from a Model 4P")
         print("SMOKE OK")
         return 0

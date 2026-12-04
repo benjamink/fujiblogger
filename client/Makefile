@@ -88,3 +88,22 @@ $(SPLASH_BIN): $(SPLASH_ASM) $(SPLASH_CSRC) $(SPLASH_LOGO_HGR) apple2-splash.cfg
 #   coco/r2r:: coco/custom-step2
 # or
 #   apple2/disk: apple2/custom-step1 apple2/custom-step2
+
+# TRS-80 Model 4/4P (LS-DOS 6.3), with a FujiNet on the RS-232 port:
+#   make model4                  fujinet-nio: r2r/model4/FUJIBLOG.CMD, and
+#                                fujiblog.img (a data disk holding it) given
+#                                LSDOS_DSK=<L631NEW.DSK>
+#   make model4 FUJINET=fujinet  FujiNet's RS-232 firmware: r2r/model4-fujinet/
+# Not a mekkogx platform, so not in PLATFORMS: fujinet-lib has no Model 4 bus
+# (src/model4/fujinet/ supplies one), the nio build uses fujinet-nio-lib, and
+# both link their own LS-DOS start-up at 3000h. support/model4/build.sh fetches
+# its checkouts (NIO_CONFIG=, NIO_LIB=, BOOT_4P=, FN_LIB=<dir> use local ones);
+# see src/model4/README.md.
+.PHONY: model4 model4-smoke
+
+model4:
+	FUJINET=$(or $(FUJINET),nio) ./support/model4/build.sh
+
+# Drives the built program in MAME against a local server (src/model4/README.md)
+model4-smoke: model4
+	FUJINET=$(or $(FUJINET),nio) python3 support/model4/mame_smoke.py

@@ -203,9 +203,10 @@ Other parts of the interface:
   `persist:///FujiNet/*.key`). On DOS the calls go through fujinet-nio-lib's MS-DOS transport
   instead of nioclient at D000h. Where the protocol code in `model4/nio/net.c` is not
   Z80-specific it should move to `shared/` and be used by both.
-- **Transport choice (my call):** one EXE that picks at start-up: if the NIO `FUJINET.SYS`
+- **Transport choice (my call; planning found the backends clash, so two EXEs it is):** one EXE that picks at start-up: if the NIO `FUJINET.SYS`
   is loaded (its `INT F5h` vector is set and answers), use `msdos-f5`; otherwise drive COM1
-  directly with `msdos-serial` (`/COM2` switch, `/B:<baud>` to override the speed). If the
+  directly with `msdos-serial` (`/COM2` switch; the speed is a build option, `BAUD=`, since
+  fujinet-nio-lib fixes the divisor at compile time). If the
   backends can't be linked into one program (clashing symbols), build two EXEs instead,
   `FUJIBLOG.EXE` (serial) and `FUJIBLF5.EXE` (driver), and say so in the README.
 - If no FujiNet answers, say so and still let the user reach Configuration and Quit without

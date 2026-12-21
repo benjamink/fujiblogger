@@ -696,10 +696,12 @@ static void network_status(void)
             if (get("/api/posts/summaries", 1, "API key rejected")) {
                 net_close();
                 con_put(UI_TOP + 4, 20, "accepted");
-                ui_status("");
+                ui_status_wait("Press any key.");
+                continue;
             }
         }
-        ui_status_wait("Press any key.");
+        strcat(line, ". Press any key.");          /* after report()'s reason, which is still in line */
+        ui_status_wait(line);
     }
 }
 

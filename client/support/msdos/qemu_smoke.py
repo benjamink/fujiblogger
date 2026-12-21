@@ -29,7 +29,9 @@ NIO = os.path.expanduser(os.environ.get("NIO_BIN", os.path.join(WS, "repos", "fu
 QEMU = "qemu-system-i386"
 KEY = "dos-smoke-key"
 PROMPT = "A:\\>"
-STOPPED_LIMIT = 15                                   # seconds for "FujiNet not answering"
+# Seconds for "FujiNet not answering": FUJINET.SYS waits its default 15 s three times (F5), and
+# fujinet-nio-lib's stream transport retries on the serial path (about 55 s measured)
+STOPPED_LIMIT = 60
 
 
 def tool(name):

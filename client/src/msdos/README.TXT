@@ -1,0 +1,26 @@
+FujiBlogger for MS-DOS
+======================
+
+Write, edit and publish posts on a FujiBlogger server through a FujiNet.
+Needs MS-DOS 3.3 or later, an 8086 or better and 640 KB.
+
+FUJIBLOG.EXE   Talks to the FujiNet itself, on COM1 (or COM2 with /COM2).
+               Use it when FUJINET.SYS is not loaded.
+FUJIBLF5.EXE   Talks to the FujiNet through FUJINET.SYS (the NIO build),
+               which must be loaded from CONFIG.SYS. Use it when FUJINET.SYS
+               already has the serial port, e.g. for FujiNet disk drives.
+
+Switches
+  /M     Monochrome: no colours, whatever the display.
+  /C     Colour, even in mode 2 (80x25 black and white).
+  /S     No snow on an IBM CGA (slower drawing).
+  /COM2  The FujiNet is on COM2, not COM1 (FUJIBLOG.EXE only).
+
+Serial port: FUJIBLOG.EXE runs the port at @BAUD@ baud, 8N1 (8 data bits,
+no parity, 1 stop bit). Set the FujiNet's serial port to the same.
+
+Set the server URL and the API key under 8. Configuration. They are kept
+on the FujiNet.
+
+Keys: arrows move, Enter chooses, Esc goes back, PgUp/PgDn page,
+F1 help, F2 or Ctrl+S saves, Ctrl+Y clears a field.

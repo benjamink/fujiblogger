@@ -9,7 +9,8 @@ INC = -I../../src/shared -Ifake -I$(NIO_INC)
 CC = gcc
 CFLAGS = -std=c89 -Wall -Werror -g $(INC)
 
-TESTS := $(patsubst %.c,%,$(wildcard test_*.c))
+# test_nio_net_f5: nio_net.c as the DOS FUJINET.SYS build has it (support/msdos/build.sh)
+TESTS := $(patsubst %.c,%,$(wildcard test_*.c)) test_nio_net_f5
 
 # The sources each test links
 SRC_DIR = ../../src/shared
@@ -31,6 +32,9 @@ all: test
 
 test: $(TESTS)
 	@set -e; for t in $(TESTS); do ./$$t; done
+
+test_nio_net_f5: test_nio_net.c tap.h $(SRCS_test_nio_net) $(HDRS) | nio_inc
+	$(CC) $(CFLAGS) -DNIO_CHUNK=496 -o $@ $< $(SRCS_test_nio_net)
 
 # A clear message rather than the compiler's "No such file"
 test_nio_net: | nio_inc

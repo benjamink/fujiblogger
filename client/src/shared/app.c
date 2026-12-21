@@ -3,6 +3,7 @@
  * Talks to the FujiBlogger server through a FujiNet (net.h: fujinet-nio or FujiNet's RS-232 firmware);
  * JSON fields are picked out by the FujiNet (JSON Pointer queries), as the Apple II client does. */
 #include <string.h>
+#include "app.h"
 #include "ui.h"
 #include "net.h"
 #include "settings.h"
@@ -778,7 +779,7 @@ static char main_menu(uint8_t *last)
     }
 }
 
-int main(void)
+int app_run(void)
 {
     uint8_t last = 0;
 

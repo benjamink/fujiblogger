@@ -19,7 +19,12 @@
 #include "fn_legacy_appkey.h"
 #include "net.h"
 
-#define CHUNK 512               /* body bytes per Write / Read: inside the Model 4 client's 0x300-byte buffers */
+/* Body bytes per Write / Read: inside the Model 4 client's 0x300-byte buffers. A build may lower it
+   (DOS FUJINET.SYS carries at most 512 bytes of payload, headers included). */
+#ifndef NIO_CHUNK
+#define NIO_CHUNK 512
+#endif
+#define CHUNK NIO_CHUNK
 
 #define DEV_NET   0xFD
 #define CMD_OPEN  0x01

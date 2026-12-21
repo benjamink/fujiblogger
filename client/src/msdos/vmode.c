@@ -1,7 +1,7 @@
 /* vmode.c -- the DOS client's choice of text screen (vmode.h). */
 #include "vmode.h"
 
-vmode_t vmode_pick(uint8_t bios_mode, uint8_t force)
+vmode_t vmode_pick(uint8_t bios_mode, uint8_t bios_rows, uint8_t force)
 {
     vmode_t v;
 
@@ -22,6 +22,8 @@ vmode_t vmode_pick(uint8_t bios_mode, uint8_t force)
         v.mono = 0;
         v.set_mode = 3;
     }
+    if (!v.set_mode && bios_rows && bios_rows != 24)
+        v.set_mode = bios_mode;     /* EGA/VGA 43 or 50 lines: setting the mode again gives 25 */
     if (force == 'M')
         v.mono = 1;
     else if (force == 'C')

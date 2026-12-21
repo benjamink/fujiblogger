@@ -107,3 +107,15 @@ model4:
 # Drives the built program in MAME against a local server (src/model4/README.md)
 model4-smoke: model4
 	FUJINET=$(or $(FUJINET),nio) python3 support/model4/mame_smoke.py
+
+# MS-DOS 3.3+ on an 8086, with a fujinet-nio on a serial port:
+#   make msdos [BAUD=19200]   r2r/msdos/FUJIBLOG.EXE (drives COM1/COM2 itself, BAUD 8N1),
+#                             FUJIBLF5.EXE (through FUJINET.SYS on INT F5h), and
+#                             fujiblog-360k.img / fujiblog-720k.img holding both
+# Not a mekkogx platform either: Open Watcom (WATCOM=<dir>, default /opt/watcom) and
+# fujinet-nio-lib's msdos-serial and msdos-f5 transports. support/msdos/build.sh fetches
+# fujinet-nio-lib (NIO_LIB=<dir> uses a local one).
+.PHONY: msdos
+
+msdos:
+	BAUD=$(or $(BAUD),19200) ./support/msdos/build.sh

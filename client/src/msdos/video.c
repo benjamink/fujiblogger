@@ -15,7 +15,8 @@ static uint16_t __far *vram;
 static const uint8_t *attrs = attr_mono;      /* video_init() picks the table */
 static uint16_t cur_attr;       /* the attribute, already in the high byte */
 static uint8_t snow_safe;
-static uint8_t old_mode, mode_set;
+static uint8_t old_mode, old_rows, mode_set;
+static uint8_t active;          /* between video_init() and video_done() */
 static uint16_t old_shape;      /* the cursor shape DOS had */
 static uint16_t shape;          /* ours, for con_cursor() */
 static uint8_t cursor_on;
@@ -88,8 +89,9 @@ void video_init(uint8_t force, uint8_t snow)
     r.h.ah = 0x0F;
     int86(0x10, &r, &r);
     old_mode = r.h.al & 0x7F;
+    old_rows = *(uint8_t __far *)MK_FP(0x40, 0x84);
     old_shape = cursor_shape();
-    v = vmode_pick(old_mode, force);
+    v = vmode_pick(old_mode, old_rows, force);
     mode_set = v.set_mode;
     if (mode_set)
         int10(mode_set, 0, 0, 0);
@@ -101,12 +103,20 @@ void video_init(uint8_t force, uint8_t snow)
     snow_safe = snow && v.seg == 0xB800;
     con_attr(A_NORMAL);
     con_cursor_off();
+    active = 1;
 }
 
+/* Once, whether from main() or atexit() */
 void video_done(void)
 {
+    if (!active)
+        return;
+    active = 0;
     if (mode_set) {
         int10(old_mode, 0, 0, 0);
+        /* back to 43/50 lines (the 8x8 font) or 28 (8x14) in a text mode */
+        if ((old_mode <= 3 || old_mode == 7) && old_rows && old_rows != 24)
+            int10(old_rows >= 42 ? 0x1112 : 0x1111, 0, 0, 0);
     } else {
         cur_attr = 0x0700;      /* leave the screen in DOS's grey */
         con_clear();

@@ -9,7 +9,8 @@ typedef struct {
     uint8_t set_mode;   /* BIOS mode to switch to, or 0 to keep the current one */
 } vmode_t;
 
-/* The screen for BIOS mode bios_mode; force is 0, 'M' (/M) or 'C' (/C) and overrides mono only */
-vmode_t vmode_pick(uint8_t bios_mode, uint8_t force);
+/* The screen for BIOS mode bios_mode with last row bios_rows (the byte at 40:84h: 24 for 25 lines,
+ * 0 from an MDA or CGA BIOS); force is 0, 'M' (/M) or 'C' (/C) and overrides mono only */
+vmode_t vmode_pick(uint8_t bios_mode, uint8_t bios_rows, uint8_t force);
 
 #endif

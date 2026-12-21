@@ -13,6 +13,11 @@
 #define CMD_XLATE 0x07
 #define ST_BUSY   3
 
+/* Body bytes per Write: nio_net.c's default, or the -DNIO_CHUNK a build gives it */
+#ifndef NIO_CHUNK
+#define NIO_CHUNK 512
+#endif
+
 static const uint8_t open_ok[6] = { 1, 0, 0, 0, 0x34, 0x12 };    /* handle 0x1234 */
 
 /* Open a GET (handle 0x1234), then forget its request */
@@ -62,13 +67,14 @@ static void write_reply(uint16_t n)
 static void test_write_chunks(void)
 {
     static uint8_t body[1100];
-    static const uint16_t offs[3] = { 0, 512, 1024 }, lens[3] = { 512, 512, 76 };
+    static const uint16_t offs[3] = { 0, NIO_CHUNK, 2 * NIO_CHUNK },
+        lens[3] = { NIO_CHUNK, NIO_CHUNK, sizeof(body) - 2 * NIO_CHUNK };
     uint16_t i;
     int k;
     for (i = 0; i < sizeof(body); i++)
         body[i] = (uint8_t)(i * 7);
     opened();
-    write_reply(512); write_reply(512); write_reply(76);
+    write_reply(lens[0]); write_reply(lens[1]); write_reply(lens[2]);
     CHECK_INT(net_write(body, sizeof(body)), NET_OK);
     CHECK_INT(fake_calls, 3);
     for (k = 0; k < 3; k++) {

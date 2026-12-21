@@ -13,7 +13,8 @@
 #define A_STATUS  5
 
 /* Pick the screen for the current BIOS mode (force: 0, 'M' or 'C'; snow: wait for retrace on a
- * CGA) and hide the cursor. video_done() puts back the mode and the cursor shape. */
+ * CGA) and hide the cursor. video_done() puts back the mode and the cursor shape; once only, so
+ * atexit() can call it too. */
 void video_init(uint8_t force, uint8_t snow);
 void video_done(void);
 

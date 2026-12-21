@@ -13,6 +13,7 @@
 #define UI_ROWS   18    /* content rows: 3-20 */
 #define UI_STATUS 22    /* message row */
 #define UI_FOOT   23    /* key help row */
+#define UI_BAR_CHAR '*'       /* a whole cell of a stats bar */
 
 /* Logical keys, in con_getkey()'s codes. CLEAR alone sends nothing, and Left sends the Backspace code. */
 #define K_BACK  KEY_BREAK

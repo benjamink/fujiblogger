@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "console.h"
 #include "keys.h"
-/* ui_widgets.h goes here once the DOS widgets exist */
+#include "ui_widgets.h"
 
 #define SCR_COLS  80
 #define SCR_ROWS  25
@@ -13,6 +13,7 @@
 #define UI_ROWS   19    /* content rows: 3-21 */
 #define UI_STATUS 23    /* message row */
 #define UI_FOOT   24    /* key help row */
+#define UI_BAR_CHAR '\xDB'     /* a whole cell of a stats bar: CP437 full block */
 
 /* Key names for key help, joined to other literals (the K_* codes are in keys.h) */
 #define KN_BACK       "Esc"

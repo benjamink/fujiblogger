@@ -12,7 +12,7 @@ static const uint8_t attr_mono[6] = { 0x07, 0x0F, 0x70, 0x07, 0x0F, 0x0F };
 static const uint8_t attr_colour[6] = { 0x17, 0x1F, 0x70, 0x1B, 0x1E, 0x1E };
 
 static uint16_t __far *vram;
-static const uint8_t *attrs;
+static const uint8_t *attrs = attr_mono;      /* video_init() picks the table */
 static uint16_t cur_attr;       /* the attribute, already in the high byte */
 static uint8_t snow_safe;
 static uint8_t old_mode, mode_set;
@@ -50,7 +50,7 @@ static uint16_t cursor_shape(void)
     return r.w.cx;
 }
 
-#pragma intrinsic(inp)
+#pragma intrinsic(inp, _disable, _enable)
 
 /* On a CGA, wait for horizontal retrace (3DAh bit 0) so the write doesn't snow */
 #define SNOW_WAIT() do { \
@@ -58,15 +58,27 @@ static uint16_t cursor_shape(void)
     while (!(inp(0x3DA) & 1)) ; \
 } while (0)
 
-/* video memory for (row, col), or NULL off the right edge; *n is cut to the row */
+/* video memory for (row, col), or NULL off the screen; *n is cut to the row */
 static uint16_t __far *cell(uint8_t row, uint8_t col, uint8_t *n)
 {
-    if (col >= 80)
+    if (row >= SCR_ROWS || col >= SCR_COLS)
         return 0;
-    if (*n > 80 - col)
-        *n = 80 - col;
-    return vram + row * 80 + col;
+    if (*n > SCR_COLS - col)
+        *n = SCR_COLS - col;
+    return vram + row * SCR_COLS + col;
 }
+
+/* Store w at p; under /S inside a horizontal retrace, with interrupts off so none delays it */
+#define STORE(p, w) do { \
+    if (snow_safe) { \
+        _disable(); \
+        SNOW_WAIT(); \
+        *(p) = (w); \
+        _enable(); \
+    } else { \
+        *(p) = (w); \
+    } \
+} while (0)
 
 void video_init(uint8_t force, uint8_t snow)
 {
@@ -123,10 +135,10 @@ void con_put(uint8_t row, uint8_t col, const char *s)
 
     if (!p)
         return;
-    for (; n && *s; n--) {
-        if (snow_safe)
-            SNOW_WAIT();
-        *p++ = cur_attr | (uint8_t)*s++;
+    for (; n && *s; n--, p++) {
+        uint16_t w = cur_attr | (uint8_t)*s++;
+
+        STORE(p, w);
     }
 }
 
@@ -137,11 +149,8 @@ void con_fill(uint8_t row, uint8_t col, uint8_t n, char c)
 
     if (!p)
         return;
-    for (; n; n--) {
-        if (snow_safe)
-            SNOW_WAIT();
-        *p++ = w;
-    }
+    for (; n; n--, p++)
+        STORE(p, w);
 }
 
 void con_cursor(uint8_t row, uint8_t col)

@@ -571,7 +571,7 @@ static uint16_t num(const char *pointer)
     return v;
 }
 
-/* "<label><n>  ****" in line: a bar of n stars, scaled so `most` fills `width` */
+/* "<label><n>  ****" in line: a bar of n UI_BAR_CHARs, scaled so `most` fills `width` */
 static void bar(const char *label, uint16_t n, uint16_t most, uint8_t width)
 {
     char *p;
@@ -589,7 +589,7 @@ static void bar(const char *label, uint16_t n, uint16_t most, uint8_t width)
     if (n && !k)
         k = 1;
     while (k--)
-        *p++ = '*';
+        *p++ = UI_BAR_CHAR;
     *p = 0;
 }
 

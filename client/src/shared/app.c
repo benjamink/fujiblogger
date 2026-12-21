@@ -798,7 +798,6 @@ int main(void)
         case '7': network_status(); break;
         case '8': configuration();  break;
         case 'Q': con_clear(); return 0;
-        default:  ui_status_wait("Not on the Model 4P yet. Press any key."); break;
         }
     }
 }

@@ -301,7 +301,7 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
             }
         } else if (key == K_SAVE) {
             while (refresh() >= 0)
-                ;                                  /* keys typed after F1 are dropped */
+                ;                                  /* keys typed after K_SAVE are dropped */
             message("Saving...");
             if (save())
                 return 1;

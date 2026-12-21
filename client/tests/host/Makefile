@@ -2,6 +2,8 @@
 # fake/platform.h stands in for a machine's platform.h (the Model 4's layout, '?' for non-ASCII);
 # fake/fn_raw_fake.c for fujinet-nio-lib's fn_raw_call, whose headers come from the Model 4
 # build's checkout (make model4 fetches it) unless NIO_INC is given.
+# The DOS platform's pure code (keys, glyphs, video mode choice) builds against the real msdos/
+# headers instead of fake/, and needs no NIO_INC.
 NIO_INC ?= ../../_cache/model4/fujinet-nio-lib/include
 INC = -I../../src/shared -Ifake -I$(NIO_INC)
 CC = gcc
@@ -11,15 +13,27 @@ TESTS := $(patsubst %.c,%,$(wildcard test_*.c))
 
 # The sources each test links
 SRC_DIR = ../../src/shared
+DOS_DIR = ../../src/msdos
 SRCS_test_doc = $(SRC_DIR)/doc.c
 SRCS_test_nio_net = $(SRC_DIR)/nio_net.c fake/fn_raw_fake.c
-HDRS = $(wildcard $(SRC_DIR)/*.h fake/*.h)
+SRCS_test_keys = $(DOS_DIR)/keys.c
+SRCS_test_glyph = $(DOS_DIR)/glyph.c
+SRCS_test_vmode = $(DOS_DIR)/vmode.c
+HDRS = $(wildcard $(SRC_DIR)/*.h fake/*.h $(DOS_DIR)/*.h)
 
-.PHONY: all test clean
+test_keys test_glyph test_vmode: INC = -I../../src/shared -I$(DOS_DIR)
+
+.PHONY: all test clean nio_inc
 all: test
 
 test: $(TESTS)
 	@set -e; for t in $(TESTS); do ./$$t; done
+
+# A clear message rather than the compiler's "No such file"
+test_nio_net: | nio_inc
+nio_inc:
+	@test -f $(NIO_INC)/fujinet-nio.h || { \
+	    echo "fujinet-nio-lib headers not found: run make model4 from client/ or set NIO_INC="; exit 1; }
 
 .SECONDEXPANSION:
 %: %.c tap.h $$(SRCS_$$@) $(HDRS)

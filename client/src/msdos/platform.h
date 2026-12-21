@@ -1,0 +1,36 @@
+/* platform.h -- what the shared code (src/shared/) needs of an MS-DOS PC: the screen layout,
+ * logical keys and their names, and the direct-VRAM console. */
+#ifndef PLATFORM_H
+#define PLATFORM_H
+#include <stdint.h>
+#include "console.h"
+#include "keys.h"
+/* ui_widgets.h goes here once the DOS widgets exist */
+
+#define SCR_COLS  80
+#define SCR_ROWS  25
+#define UI_TOP    3     /* first content row */
+#define UI_ROWS   19    /* content rows: 3-21 */
+#define UI_STATUS 23    /* message row */
+#define UI_FOOT   24    /* key help row */
+
+/* Key names for key help, joined to other literals (the K_* codes are in keys.h) */
+#define KN_BACK       "Esc"
+#define KN_OK         "Enter"
+#define KN_SAVE       "F2"
+#define KN_HELP       "F1"
+#define KN_PAGE       "PgUp/PgDn"
+#define KN_BS         "Backspace"       /* the editor's K_BS */
+#define KN_DEL        "Del"             /* the editor's K_DEL */
+#define KN_FIELD_BS   "Backspace"       /* field_edit: delete the last character */
+#define KN_CLEARFIELD "Ctrl+Y"          /* field_edit: clear the field */
+
+/* A waiting key in con_getkey()'s codes, or -1 */
+int kbd_poll(void);
+/* The display character for a byte >= 80h at p (a UTF-8 lead or a stray byte), in CP437, '?' for
+ * what CP437 lacks */
+char plat_glyph(const uint8_t *p, const uint8_t *end);
+/* The editor's help screen, NULL-terminated */
+extern const char *const ui_editor_help[];
+
+#endif

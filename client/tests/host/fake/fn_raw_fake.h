@@ -15,6 +15,7 @@ struct fake_req {
 
 extern struct fake_req fake_reqs[FAKE_MAX];
 extern int fake_calls;
+extern int fake_link_lost;    /* NIO_LINK_LOST() in test_nio_net_f5 (fake/platform.h) */
 
 void fake_reset(void);
 /* Queue a reply: fn_raw_call returns rc; when rc is FN_OK, NIO status and the payload */

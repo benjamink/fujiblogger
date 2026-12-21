@@ -7,6 +7,12 @@
 #include "keys.h"
 #include "ui_widgets.h"
 
+#ifdef FB_F5
+#include "fn_msdos.h"
+/* nio_net.c: FUJINET.SYS reports its own serial timeout as an IOError with a diagnostic error */
+#define NIO_LINK_LOST() (fn_msdos_ioctl_last_diag_error() != 0)
+#endif
+
 #define SCR_COLS  80
 #define SCR_ROWS  25
 #define UI_TOP    4     /* first content row; row 3 is for a subtitle */

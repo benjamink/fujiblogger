@@ -8,6 +8,7 @@
 
 struct fake_req fake_reqs[FAKE_MAX];
 int fake_calls;
+int fake_link_lost;
 
 static struct {
     uint8_t rc, status;

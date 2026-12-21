@@ -13,4 +13,10 @@
 /* The display character for a byte >= 0x80 at p */
 #define plat_glyph(p, end) '?'
 
+/* test_nio_net_f5: nio_net.c's link-lost hook, as DOS FUJINET.SYS has one; set by the test */
+#ifdef FAKE_LINK_LOST
+extern int fake_link_lost;
+#define NIO_LINK_LOST() fake_link_lost
+#endif
+
 #endif

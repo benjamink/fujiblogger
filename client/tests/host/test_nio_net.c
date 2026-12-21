@@ -123,6 +123,21 @@ static void test_transport_error(void)
     CHECK_INT(fake_calls, 1);
 }
 
+#ifdef FAKE_LINK_LOST
+/* DOS FUJINET.SYS: an IOError is the FujiNet not answering only when the driver lost the link */
+static void test_link_lost(void)
+{
+    fake_reset();
+    fake_link_lost = 1;
+    fake_reply(FN_OK, 5, 0, 0);
+    CHECK_INT(net_open(NET_GET, "http://h/x", 0), NET_NOFUJINET);
+    fake_reset();
+    fake_link_lost = 0;
+    fake_reply(FN_OK, 5, 0, 0);
+    CHECK_INT(net_open(NET_GET, "http://h/x", 0), NET_FAILED);
+}
+#endif
+
 static void test_busy_retry(void)
 {
     fake_reset();
@@ -165,6 +180,9 @@ int main(void)
     test_write_chunks();
     test_result_mapping();
     test_transport_error();
+#ifdef FAKE_LINK_LOST
+    test_link_lost();
+#endif
     test_busy_retry();
     test_json();
     TAP_SUMMARY();

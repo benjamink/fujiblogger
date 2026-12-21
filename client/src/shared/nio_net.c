@@ -18,6 +18,13 @@
 #include "fn_raw.h"
 #include "fn_legacy_appkey.h"
 #include "net.h"
+#include "platform.h"
+
+/* 1 when the NIO's last non-Ok status means the link to the FujiNet failed, not the FujiNet: DOS
+   FUJINET.SYS answers a timed-out exchange itself with IOError (its platform.h says so). */
+#ifndef NIO_LINK_LOST
+#define NIO_LINK_LOST() 0
+#endif
 
 /* Body bytes per Write / Read: inside the Model 4 client's 0x300-byte buffers. A build may lower it
    (DOS FUJINET.SYS carries at most 512 bytes of payload, headers included). */
@@ -66,6 +73,11 @@ static uint8_t call(uint8_t cmd, uint16_t len)
             break;
         if (++tries > PATIENCE)
             return 0;
+    }
+    if (resp.status != 0 && NIO_LINK_LOST()) {
+        transport_failed = 1;
+        rlen = 0;
+        return 0;
     }
     return resp.status == 0;
 }

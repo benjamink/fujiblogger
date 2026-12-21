@@ -34,7 +34,7 @@ test: $(TESTS)
 	@set -e; for t in $(TESTS); do ./$$t; done
 
 test_nio_net_f5: test_nio_net.c tap.h $(SRCS_test_nio_net) $(HDRS) | nio_inc
-	$(CC) $(CFLAGS) -DNIO_CHUNK=496 -o $@ $< $(SRCS_test_nio_net)
+	$(CC) $(CFLAGS) -DNIO_CHUNK=496 -DFAKE_LINK_LOST -o $@ $< $(SRCS_test_nio_net)
 
 # A clear message rather than the compiler's "No such file"
 test_nio_net: | nio_inc

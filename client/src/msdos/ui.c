@@ -1,5 +1,6 @@
 /* ui.c -- ui.h on DOS: an 80x25 CP437 double-line frame over the direct-VRAM console. Rows: 0 top
- * edge, 1 title, 2 rule, 3-21 content, 22 rule, 23 status, 24 bottom edge with the key help. */
+ * edge, 1 title, 2 rule, 3 subtitle (UI_TOP-1), 4-21 content, 22 rule, 23 status, 24 bottom edge
+ * with the key help. */
 #include <string.h>
 #include "ui.h"
 

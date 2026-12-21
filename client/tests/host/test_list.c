@@ -14,7 +14,7 @@ int main(void)
 {
     list_t l;
 
-    l.row = 3; l.col = 1; l.width = 77; l.height = 19;
+    l.row = 3; l.col = 1; l.width = 77; l.height = UI_ROWS - 1;     /* the post list's, 17 */
     l.count = 30; l.sel = 0; l.top = 0;
     l.item = item; l.ctx = 0; l.inactive = 0;
 
@@ -28,21 +28,21 @@ int main(void)
 
     /* a page is height-1, the last one clamped */
     CHECK_INT(list_key(&l, K_PGDN), LIST_MOVED);
-    CHECK_INT(l.sel, 18);
+    CHECK_INT(l.sel, 16);
     CHECK_INT(l.top, 0);
     CHECK_INT(list_key(&l, K_PGDN), LIST_MOVED);
     CHECK_INT(l.sel, 29);
-    CHECK_INT(l.top, 11);           /* scrolled so the selection is the bottom row */
+    CHECK_INT(l.top, 13);           /* scrolled so the selection is the bottom row */
     CHECK_INT(list_key(&l, K_PGDN), LIST_EDGE_DOWN);
     CHECK_INT(list_key(&l, K_DOWN), LIST_EDGE_DOWN);
     CHECK_INT(l.sel, 29);
 
     CHECK_INT(list_key(&l, K_PGUP), LIST_MOVED);
-    CHECK_INT(l.sel, 11);
-    CHECK_INT(l.top, 11);
+    CHECK_INT(l.sel, 13);
+    CHECK_INT(l.top, 13);
     CHECK_INT(list_key(&l, K_UP), LIST_MOVED);
-    CHECK_INT(l.sel, 10);
-    CHECK_INT(l.top, 10);           /* scrolled up one */
+    CHECK_INT(l.sel, 12);
+    CHECK_INT(l.top, 12);           /* scrolled up one */
     CHECK_INT(list_key(&l, K_PGUP), LIST_MOVED);
     CHECK_INT(l.sel, 0);            /* clamped */
 

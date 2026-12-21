@@ -9,8 +9,8 @@
 
 #define SCR_COLS  80
 #define SCR_ROWS  25
-#define UI_TOP    3     /* first content row */
-#define UI_ROWS   19    /* content rows: 3-21 */
+#define UI_TOP    4     /* first content row; row 3 is for a subtitle */
+#define UI_ROWS   18    /* content rows: 4-21 */
 #define UI_STATUS 23    /* message row */
 #define UI_FOOT   24    /* key help row */
 #define UI_BAR_CHAR '\xDB'     /* a whole cell of a stats bar: CP437 full block */

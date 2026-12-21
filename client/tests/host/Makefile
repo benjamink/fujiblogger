@@ -1,15 +1,19 @@
 # Host tests: build every test_*.c with gcc against the machine-independent code and run it.
-# fake/platform.h stands in for a machine's platform.h (the Model 4's layout, '?' for non-ASCII).
-INC = -I../../src/shared -Ifake
+# fake/platform.h stands in for a machine's platform.h (the Model 4's layout, '?' for non-ASCII);
+# fake/fn_raw_fake.c for fujinet-nio-lib's fn_raw_call, whose headers come from the Model 4
+# build's checkout (make model4 fetches it) unless NIO_INC is given.
+NIO_INC ?= ../../_cache/model4/fujinet-nio-lib/include
+INC = -I../../src/shared -Ifake -I$(NIO_INC)
 CC = gcc
 CFLAGS = -std=c89 -Wall -Werror -g $(INC)
 
 TESTS := $(patsubst %.c,%,$(wildcard test_*.c))
 
-# Each test links the sources it needs; doc.c is the only one so far.
+# The sources each test links
 SRC_DIR = ../../src/shared
-SRCS = $(SRC_DIR)/doc.c
-HDRS = $(SRC_DIR)/doc.h fake/platform.h
+SRCS_test_doc = $(SRC_DIR)/doc.c
+SRCS_test_nio_net = $(SRC_DIR)/nio_net.c fake/fn_raw_fake.c
+HDRS = $(wildcard $(SRC_DIR)/*.h fake/*.h)
 
 .PHONY: all test clean
 all: test
@@ -17,8 +21,9 @@ all: test
 test: $(TESTS)
 	@set -e; for t in $(TESTS); do ./$$t; done
 
-%: %.c tap.h $(SRCS) $(HDRS)
-	$(CC) $(CFLAGS) -o $@ $< $(SRCS)
+.SECONDEXPANSION:
+%: %.c tap.h $$(SRCS_$$@) $(HDRS)
+	$(CC) $(CFLAGS) -o $@ $< $(SRCS_$@)
 
 clean:
 	rm -f $(TESTS)

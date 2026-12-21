@@ -100,10 +100,11 @@ For FujiNet, copy FUJIBLOG/CMD to an LS-DOS disk and run `FUJIBLOG`.
 ## How it talks to the server
 
 `src/shared/net.h` is all the program uses: open a GET or PUT, write a body, wait for the result, read JSON
-fields, close, and appkeys. `nio/net.c` and `fujinet/net.c` implement it.
+fields, close, and appkeys. `src/shared/nio_net.c` and `fujinet/net.c` implement it.
 
-- **fujinet-nio** (`nio/net.c`): the NetworkDevice (`0xFD`, fujinet-nio `docs/network_device_protocol.md`)
-  written out by hand and sent through nioclient's `nio_request` at D003h. JSON fields come from
+- **fujinet-nio** (`src/shared/nio_net.c`): the NetworkDevice (`0xFD`, fujinet-nio
+  `docs/network_device_protocol.md`) written out by hand over fujinet-nio-lib's `fn_raw_call`, which
+  `nio/net.c` sends through nioclient's `nio_request` at D003h. JSON fields come from
   TranslateConfigure on the open request, then Read. The FujiNet keeps the body for repeated queries,
   **but only if nothing read the raw body first**. The HTTP status comes from Info. Bodies go 512 bytes a
   packet.

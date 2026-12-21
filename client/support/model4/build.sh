@@ -96,6 +96,9 @@ compile() {
   done
 }
 
+# src/shared/ but nio_net.c, which only the nio build links
+SHARED=$(ls src/shared/*.c | grep -v '/nio_net\.c$')
+
 if [ "$FUJINET" = nio ]; then
   need sjasmplus "https://github.com/z00m128/sjasmplus"
   if [ -z "${NIO_LIB:-}" ]; then
@@ -113,7 +116,7 @@ if [ "$FUJINET" = nio ]; then
     "$BOOT_4P/fujinet/z80/nioclient_config.asm"
 
   CFLAGS="$CFLAGS -I$NIO_LIB/include"
-  compile src/shared/*.c src/model4/*.c "$T80/trs80_console.c" "$T80/ui_widgets.c" \
+  compile $SHARED src/shared/nio_net.c src/model4/*.c "$T80/trs80_console.c" "$T80/ui_widgets.c" \
     src/model4/nio/*.c "$NIO_LIB"/src/legacy/*.c
 else
   if [ -z "${FN_LIB:-}" ]; then
@@ -142,7 +145,7 @@ else
   z88dk-z80asm -x"$OBJ/fujinet.lib" $FNOBJS
   LIBS="-L$OBJ -lfujinet"
 
-  compile src/shared/*.c src/model4/*.c "$T80/trs80_console.c" "$T80/ui_widgets.c" src/model4/fujinet/*.c
+  compile $SHARED src/model4/*.c "$T80/trs80_console.c" "$T80/ui_widgets.c" src/model4/fujinet/*.c
 fi
 
 # -r0x3000: everything links at 3000h, crt0 first (assembled from copies, so

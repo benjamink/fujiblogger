@@ -1,6 +1,7 @@
 /* net.h -- what FujiBlogger needs from a FujiNet: HTTP GET/PUT, JSON fields of the reply, and appkeys.
  * Each machine implements it; the Model 4 has two, chosen by support/model4/build.sh (FUJINET=):
- *   model4/nio/net.c      fujinet-nio's NetworkDevice, through nioclient (boot-trs80-4p) at D000h
+ *   shared/nio_net.c      fujinet-nio's NetworkDevice over fujinet-nio-lib's fn_raw_call, which
+ *                         model4/nio/net.c sends through nioclient (boot-trs80-4p) at D000h
  *   model4/fujinet/net.c  fujinet-firmware's RS-232 build, through fujinet-lib
  * One request at a time. */
 #ifndef NET_H

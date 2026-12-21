@@ -1,5 +1,6 @@
 /* doc.c -- a post's Markdown in memory, word-wrapped into screen lines (see doc.h). */
 #include <string.h>
+#include "platform.h"
 #include "doc.h"
 
 uint8_t doc[DOC_MAX];
@@ -129,7 +130,7 @@ uint8_t doc_text(uint16_t i, char *out)
             break;
         if (CONT(c) || c == '\r')
             continue;
-        out[col++] = c >= 0x80 ? '?' : c < 0x20 ? ' ' : c;
+        out[col++] = c >= 0x80 ? plat_glyph(doc + q - 1, doc + end) : c < 0x20 ? ' ' : c;
     }
     memset(out + col, ' ', DOC_WIDTH - col);
     out[DOC_WIDTH] = 0;

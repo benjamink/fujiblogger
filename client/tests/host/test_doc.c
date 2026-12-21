@@ -174,6 +174,36 @@ static void test_edit_long_text(void)
     CHECK(memcmp(fresh, doc_line, sizeof(uint16_t) * lines) == 0);
 }
 
+static void test_edit_delete(void)
+{
+    /* removing bytes (old_n > 0), as the editor's delete keys do, lands on the lines of a fresh wrap */
+    static uint16_t fresh[DOC_LINES];
+    char s[400];
+    uint16_t i, lines, at = 75, first;
+    for (i = 0; i < 399; i++)
+        s[i] = (i % 9 == 8) ? ' ' : 'd';
+    set_n(s, 399);
+    CHECK_INT(doc_lines, 6);
+    /* delete 12 bytes across the first line break */
+    memmove(doc + at, doc + at + 12, doc_len - at - 12);
+    doc_len -= 12;
+    first = doc_edit(at, 12, 0);
+    CHECK(first <= doc_line_of(at));
+    lines = doc_lines;
+    memcpy(fresh, doc_line, sizeof(uint16_t) * lines);
+    doc_wrap_all();
+    CHECK_INT(doc_lines, lines);
+    CHECK(memcmp(fresh, doc_line, sizeof(uint16_t) * lines) == 0);
+    /* deleting the only newline joins two lines */
+    set("ab\ncd");
+    memmove(doc + 2, doc + 3, 2);
+    doc_len = 4;
+    doc_edit(2, 1, 0);
+    CHECK_INT(doc_lines, 1);
+    CHECK_INT(doc_changed_end, DOC_ALL);
+    CHECK_STR(text(0, 0), "abcd");
+}
+
 static void test_line_of(void)
 {
     set("one\ntwo\nthree");
@@ -197,6 +227,7 @@ int main(void)
     test_text_padding();
     test_edit_matches_rewrap();
     test_edit_long_text();
+    test_edit_delete();
     test_line_of();
     TAP_SUMMARY();
 }

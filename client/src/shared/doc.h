@@ -25,9 +25,9 @@ uint16_t doc_line_of(uint16_t pos);
  * line count changed (every line from there on moved). */
 uint16_t doc_edit(uint16_t at, uint16_t old_n, uint16_t new_n);
 extern uint16_t doc_changed_end;
-/* Line i as DOC_WIDTH characters and a NUL in out: characters outside ASCII are '?' (80h-BFh are block
- * graphics on the 4), control characters spaces, padded with spaces. Returns the length before the
- * padding. */
+/* Line i as DOC_WIDTH characters and a NUL in out: a byte of 80h or more as the platform shows it
+ * (plat_glyph: '?' on the 4, where 80h-BFh are block graphics), control characters spaces, padded with
+ * spaces. Returns the length before the padding. */
 uint8_t doc_text(uint16_t i, char *out);
 
 #endif

@@ -24,7 +24,7 @@
 #include "fujinet-nio.h"
 #include "fn_raw.h"
 #include "fn_legacy_appkey.h"
-#include "../net.h"
+#include "net.h"
 
 #define NIO_PAYLOAD_MAX 0x2FA   /* the client's request buffer: 0x300 less its 6-byte header */
 #define CHUNK 512               /* body bytes per Write / Read: inside the client's 0x300-byte buffers */

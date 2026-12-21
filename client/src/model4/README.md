@@ -47,6 +47,14 @@ A post holds up to 8K. The text is word-wrapped to 78 columns as in the viewer. 
 waiting are handled before the screen is redrawn, and a redraw stops for a key, because LS-DOS only sees
 a key while it is held down.
 
+## The code
+
+The menus, the post viewer, the editor and the settings are in `src/shared/` (`app.c`, `doc.c`, `editor.c`,
+`settings.c`), shared with the other machines. They see the 4 through `src/model4/platform.h`: the 80x24
+layout, logical keys (`K_BACK` is BREAK, `K_SAVE` F1, and so on) and their names for key help, the
+keyboard poll and the character mapping (`plat.c`), and nio-config's console and widgets. `ui.c` draws
+the frame and holds the editor's help screen.
+
 ## Building
 
 From `client/`:
@@ -91,8 +99,8 @@ For FujiNet, copy FUJIBLOG/CMD to an LS-DOS disk and run `FUJIBLOG`.
 
 ## How it talks to the server
 
-`net.h` is all the program uses: open a GET or PUT, write a body, wait for the result, read JSON fields,
-close, and appkeys. `nio/net.c` and `fujinet/net.c` implement it.
+`src/shared/net.h` is all the program uses: open a GET or PUT, write a body, wait for the result, read JSON
+fields, close, and appkeys. `nio/net.c` and `fujinet/net.c` implement it.
 
 - **fujinet-nio** (`nio/net.c`): the NetworkDevice (`0xFD`, fujinet-nio `docs/network_device_protocol.md`)
   written out by hand and sent through nioclient's `nio_request` at D003h. JSON fields come from

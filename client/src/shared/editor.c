@@ -1,10 +1,9 @@
 /* editor.c -- the full-screen editor for a post's Markdown (doc.h).
  *
- * Rows 3-20 show the text, wrapped as the viewer wraps it; typing inserts. Keys, as the 4P has them
- * (CLEAR alone sends nothing, and Left sends the Backspace code):
- *   arrows move, SHIFT+Left/Right start/end of line, SHIFT+Up/Down a page,
- *   SHIFT+CLEAR deletes the character before the cursor, CTL+D the one under it,
- *   ENTER a new line, F1 saves, BREAK leaves, F3 shows the keys.
+ * The content rows show the text, wrapped as the viewer wraps it; typing inserts. Keys (platform.h):
+ *   arrows move, K_HOME/K_END start/end of line, K_PGUP/K_PGDN a page,
+ *   K_BS deletes the character before the cursor, K_DEL the one under it,
+ *   K_OK a new line, K_SAVE saves, K_BACK leaves, K_HELP shows the keys (ui_editor_help).
  *
  * Keys that are already waiting are handled before anything is drawn, and the screen is brought up to
  * date once the keyboard is quiet: from the column of the first change, and only as far as the old or
@@ -13,11 +12,6 @@
 #include "ui.h"
 #include "doc.h"
 #include "editor.h"
-
-#define TOP   3                 /* first text row */
-#define ROWS  18                /* rows 3-20 */
-#define K_BS  0x1F              /* SHIFT+CLEAR */
-#define K_DEL 0x04              /* CTL+D */
 
 #define CONT(c) (((c) & 0xC0) == 0x80)
 
@@ -29,30 +23,12 @@ static uint16_t cur;            /* the cursor: a position in doc */
 static uint16_t top;            /* first line shown */
 static uint8_t want_col;        /* the column Up/Down aim for */
 static char row[DOC_WIDTH + 1];
-static uint8_t row_len[ROWS];   /* how far the text on each row reaches */
+static uint8_t row_len[UI_ROWS]; /* how far the text on each row reaches */
 
 /* What the screen lacks: lines d_first..d_end-1 (d_end DOC_ALL: to the bottom), the first of them from
  * position d_at on; or all of it (d_full) */
 static uint16_t d_first, d_end, d_at;
 static uint8_t d_full;
-
-/* @KBD: a waiting key, or -1 */
-static int kbd_raw(void) __naked
-{
-#asm
-    push    ix
-    push    iy
-    ld      a,8
-    rst     0x28
-    pop     iy
-    pop     ix
-    ld      h,0
-    ld      l,a
-    ret     z
-    ld      hl,-1
-    ret
-#endasm
-}
 
 /* Line i on its row, from column `from` to where the old or the new text ends */
 static void draw_line(uint16_t i, uint8_t from)
@@ -69,7 +45,7 @@ static void draw_line(uint16_t i, uint8_t from)
     if (end <= from)
         return;
     row[end] = 0;
-    ui_text(TOP + r, 1 + from, row + from);
+    ui_text(UI_TOP + r, 1 + from, row + from);
 }
 
 /* The last position a cursor can take on line i: before the next line's first character */
@@ -134,8 +110,8 @@ static int refresh(void)
     if (line < top) {
         top = line;
         d_full = 1;
-    } else if (line >= top + ROWS) {
-        top = line - ROWS + 1;
+    } else if (line >= top + UI_ROWS) {
+        top = line - UI_ROWS + 1;
         d_full = 1;
     }
     if (d_full) {
@@ -145,7 +121,7 @@ static int refresh(void)
         d_at = 0;
     }
     if (d_first != DOC_ALL) {
-        to = top + ROWS;                           /* not ?: with ||: sccz80 miscompiles it */
+        to = top + UI_ROWS;                        /* not ?: with ||: sccz80 miscompiles it */
         if (d_end < to)
             to = d_end;
         i = d_first;
@@ -158,7 +134,7 @@ static int refresh(void)
             draw_line(i, col_of(i, d_at < lim ? d_at : lim));  /* what is before the edit did not move */
             i++;
             d_at = 0;
-            if (i < to && (key = kbd_raw()) >= 0) {
+            if (i < to && (key = kbd_poll()) >= 0) {
                 d_first = i;                       /* the rest, whole rows */
                 return key;
             }
@@ -167,12 +143,12 @@ static int refresh(void)
     d_first = DOC_ALL;
     d_end = 0;
     d_at = DOC_ALL;
-    con_cursor(TOP + (line - top), 1 + col_of(line, cur));
-    if ((key = kbd_raw()) >= 0)
+    con_cursor(UI_TOP + (line - top), 1 + col_of(line, cur));
+    if ((key = kbd_poll()) >= 0)
         return key;
     if (!shown)
         show_pos(line);
-    con_cursor(TOP + (line - top), 1 + col_of(line, cur));
+    con_cursor(UI_TOP + (line - top), 1 + col_of(line, cur));
     return -1;
 }
 
@@ -221,31 +197,18 @@ static void remove_at(uint16_t at)
     edited(at, doc_edit(at, end - at, 0));
 }
 
-static const char *const help[] = {
-    "Arrows             move",
-    "SHIFT+Left/Right   start / end of the line",
-    "SHIFT+Up/Down      a page up / down",
-    "SHIFT+CLEAR        delete the character before the cursor",
-    "CTL+D              delete the character under the cursor",
-    "ENTER              new line",
-    "F1                 save the post",
-    "BREAK              leave (asks first if the text changed)",
-    "",
-    "Markdown: # heading, *italic*, **bold**, - list item, a blank line between paragraphs.",
-    "",
-    "Press any key."
-};
-#define HELP_N 12
-
 uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
 {
     uint16_t line, i;
     uint8_t moved;
     int key;
+    const char *const *help;
+    const char *s;
 
-    ui_frame("EDIT", "F1: Save");
-    ui_put_clip(2, 1, DOC_WIDTH, title);
-    ui_footer("F1: save   BREAK: leave   F3: keys   SHIFT+CLEAR: delete back   CTL+D: delete");
+    ui_frame("EDIT", KN_SAVE ": Save");
+    ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, title);
+    ui_footer(KN_SAVE ": save   " KN_BACK ": leave   " KN_HELP ": keys   " KN_BS ": delete back   "
+              KN_DEL ": delete");
     doc_wrap_all();
     cur = 0;
     top = 0;
@@ -253,7 +216,7 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
     ed_changed_from = DOC_ALL;
     changed = start_changed;
     shown = 0;
-    memset(row_len, 0, ROWS);
+    memset(row_len, 0, UI_ROWS);
     d_full = 1;
     d_first = DOC_ALL;
     d_end = 0;
@@ -261,7 +224,7 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
     ui_status("");
 
     for (;;) {
-        key = kbd_raw();
+        key = kbd_poll();
         if (key < 0)
             key = refresh();
         if (key < 0)
@@ -273,8 +236,8 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
         line = doc_line_of(cur);
         moved = 1;
 
-        if ((key >= 0x20 && key < 0x7F) || key == KEY_ENTER) {
-            insert(key == KEY_ENTER ? '\n' : key);
+        if ((key >= 0x20 && key < 0x7F) || key == K_OK) {
+            insert(key == K_OK ? '\n' : key);
         } else if (key == K_BS) {
             if (cur) {
                 do
@@ -285,58 +248,58 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
         } else if (key == K_DEL) {
             if (cur < doc_len)
                 remove_at(cur);
-        } else if (key == KEY_LEFT) {
+        } else if (key == K_LEFT) {
             if (cur) {
                 do
                     cur--;
                 while (cur && CONT(doc[cur]));
             }
-        } else if (key == KEY_RIGHT) {
+        } else if (key == K_RIGHT) {
             if (cur < doc_len) {
                 cur++;
                 while (cur < doc_len && CONT(doc[cur]))
                     cur++;
             }
-        } else if (key == KEY_SLEFT) {
+        } else if (key == K_HOME) {
             cur = doc_line[line];
-        } else if (key == KEY_SRIGHT) {
+        } else if (key == K_END) {
             cur = line_end(line);
-        } else if (key == KEY_UP || key == KEY_SUP) {
+        } else if (key == K_UP || key == K_PGUP) {
             moved = 0;                             /* keeps the column it aims for */
             if (line == 0) {
                 cur = 0;
             } else {
                 /* not ?: here: sccz80 miscompiles it with || in the condition */
-                i = ROWS - 1;
-                if (key == KEY_UP)
+                i = UI_ROWS - 1;
+                if (key == K_UP)
                     i = 1;
                 if (i > line)
                     i = line;
                 cur = pos_at(line - i, want_col);
-                if (key == KEY_SUP) {
-                    top = top > ROWS - 1 ? top - (ROWS - 1) : 0;
+                if (key == K_PGUP) {
+                    top = top > UI_ROWS - 1 ? top - (UI_ROWS - 1) : 0;
                     d_full = 1;
                 }
             }
-        } else if (key == KEY_DOWN || key == KEY_SDOWN) {
+        } else if (key == K_DOWN || key == K_PGDN) {
             moved = 0;
             if (line + 1 >= doc_lines) {
                 cur = doc_len;
             } else {
-                i = ROWS - 1;
-                if (key == KEY_DOWN)
+                i = UI_ROWS - 1;
+                if (key == K_DOWN)
                     i = 1;
                 if (line + i >= doc_lines)
                     i = doc_lines - 1 - line;
                 cur = pos_at(line + i, want_col);
-                if (key == KEY_SDOWN) {
-                    top += ROWS - 1;
-                    if (top + ROWS > doc_lines)
-                        top = doc_lines > ROWS ? doc_lines - ROWS : 0;
+                if (key == K_PGDN) {
+                    top += UI_ROWS - 1;
+                    if (top + UI_ROWS > doc_lines)
+                        top = doc_lines > UI_ROWS ? doc_lines - UI_ROWS : 0;
                     d_full = 1;
                 }
             }
-        } else if (key == KEY_F1) {
+        } else if (key == K_SAVE) {
             while (refresh() >= 0)
                 ;                                  /* keys typed after F1 are dropped */
             message("Saving...");
@@ -344,7 +307,7 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
                 return 1;
             shown = 1;                             /* save() said why on the status row */
             continue;
-        } else if (key == KEY_BREAK) {
+        } else if (key == K_BACK) {
             if (!changed)
                 return 0;
             while (refresh() >= 0)
@@ -355,10 +318,15 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
                 return 0;
             message("");
             continue;
-        } else if (key == KEY_F3) {
-            for (i = 0; i < ROWS; i++)
-                ui_put_clip(TOP + i, 1, DOC_WIDTH, i < HELP_N ? help[i] : "");
-            memset(row_len, DOC_WIDTH, ROWS);
+        } else if (key == K_HELP) {
+            help = ui_editor_help;
+            for (i = 0; i < UI_ROWS; i++) {
+                s = "";
+                if (*help)
+                    s = *help++;
+                ui_put_clip(UI_TOP + i, 1, DOC_WIDTH, s);
+            }
+            memset(row_len, DOC_WIDTH, UI_ROWS);
             con_getkey();
             d_full = 1;
             continue;

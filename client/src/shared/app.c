@@ -1,10 +1,9 @@
-/* fb4p.c -- FujiBlogger for the TRS-80 Model 4/4P: main menu, posts (list, read, write, edit, publish,
- * delete), stats, network status, configuration.
+/* app.c -- FujiBlogger: main menu, posts (list, read, write, edit, publish, delete), stats, network
+ * status, configuration. The same on every machine; platform.h supplies the screen and keys.
  * Talks to the FujiBlogger server through a FujiNet (net.h: fujinet-nio or FujiNet's RS-232 firmware);
  * JSON fields are picked out by the FujiNet (JSON Pointer queries), as the Apple II client does. */
 #include <string.h>
 #include "ui.h"
-#include "ui_widgets.h"
 #include "net.h"
 #include "settings.h"
 #include "doc.h"
@@ -17,7 +16,7 @@
 static char url[URL_MAX + 120];
 static char val[NET_JSON_MIN];      /* one JSON query result */
 static char sel[24];                /* a JSON Pointer */
-static char line[CON_COLS + 1];
+static char line[SCR_COLS + 1];
 static char ids[MAX_POSTS][ID_LEN + 1];
 static char titles[MAX_POSTS][TITLE_MAX + 1];
 static uint8_t published[MAX_POSTS];
@@ -25,8 +24,6 @@ static uint8_t post_count;
 
 #define SLICE      480              /* characters asked for per request (the server counts characters) */
 #define APPEND     512              /* bytes sent per /append request */
-#define VIEW_TOP   3                /* first text row */
-#define VIEW_ROWS  18               /* rows 3-20 */
 #define CAT_MAX    30
 
 static uint8_t body_truncated;
@@ -212,16 +209,16 @@ static void view_draw(uint16_t top)
     char *p;
     uint16_t last;
 
-    for (r = 0; r < VIEW_ROWS; r++) {
+    for (r = 0; r < UI_ROWS; r++) {
         if (top + r < doc_lines)
             doc_text(top + r, line);
         else {
             memset(line, ' ', DOC_WIDTH);
             line[DOC_WIDTH] = 0;
         }
-        ui_text(VIEW_TOP + r, 1, line);
+        ui_text(UI_TOP + r, 1, line);
     }
-    last = top + VIEW_ROWS;
+    last = top + UI_ROWS;
     if (last > doc_lines)
         last = doc_lines;
     p = line;
@@ -237,14 +234,14 @@ static void view_draw(uint16_t top)
     ui_status(line);
 }
 
-/* Shows post i of the list (title from the list, Markdown from the server) until BREAK. */
+/* Shows post i of the list (title from the list, Markdown from the server) until K_BACK. */
 static void view_post(uint8_t i)
 {
     uint16_t top = 0, max_top;
     int key;
 
-    ui_frame("VIEW POST", "BREAK: Back");
-    ui_put_clip(2, 1, DOC_WIDTH, titles[i]);
+    ui_frame("VIEW POST", KN_BACK ": Back");
+    ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, titles[i]);
     ui_status("Loading the post...");
     if (!fetch_body(ids[i])) {
         con_getkey();
@@ -258,22 +255,22 @@ static void view_post(uint8_t i)
     doc_wrap_all();
     if (doc_lines > 1 && doc_line[doc_lines - 1] == doc_len)
         doc_lines--;                               /* the empty line after a final newline */
-    max_top = doc_lines > VIEW_ROWS ? doc_lines - VIEW_ROWS : 0;
-    ui_footer("Up/Down: scroll   SHIFT+Up/Down: page   BREAK: back");
+    max_top = doc_lines > UI_ROWS ? doc_lines - UI_ROWS : 0;
+    ui_footer("Up/Down: scroll   " KN_PAGE ": page   " KN_BACK ": back");
     for (;;) {
         view_draw(top);
         for (;;) {
             key = con_getkey();
-            if (key == KEY_BREAK || key == 'q' || key == 'Q')
+            if (key == K_BACK || key == 'q' || key == 'Q')
                 return;
-            if (key == KEY_DOWN && top < max_top) { top++; break; }
-            if (key == KEY_UP && top > 0) { top--; break; }
-            if (key == KEY_SDOWN && top < max_top) {
-                top = top + VIEW_ROWS - 1 < max_top ? top + VIEW_ROWS - 1 : max_top;
+            if (key == K_DOWN && top < max_top) { top++; break; }
+            if (key == K_UP && top > 0) { top--; break; }
+            if (key == K_PGDN && top < max_top) {
+                top = top + UI_ROWS - 1 < max_top ? top + UI_ROWS - 1 : max_top;
                 break;
             }
-            if (key == KEY_SUP && top > 0) {
-                top = top > VIEW_ROWS - 1 ? top - (VIEW_ROWS - 1) : 0;
+            if (key == K_PGUP && top > 0) {
+                top = top > UI_ROWS - 1 ? top - (UI_ROWS - 1) : 0;
                 break;
             }
         }
@@ -293,10 +290,10 @@ static char *json_str(char *p, const char *s)
     return p;
 }
 
-/* The editor's F1. The title and category go first with no text: PUT /api/posts creates a new post (as
+/* The editor's K_SAVE. The title and category go first with no text: PUT /api/posts creates a new post (as
  * a draft), PUT /api/posts/<id> updates one and empties its text. Then the text goes APPEND bytes a
  * request (PUT /api/posts/<id>/append, "<seq>\n<text>"), as the Apple II client sends it. When a save
- * stops part way the server has the start of the text; the next F1 sends the rest, or, if the text
+ * stops part way the server has the start of the text; the next K_SAVE sends the rest, or, if the text
  * before that point was changed, starts again. */
 static uint8_t save_post(void)
 {
@@ -340,7 +337,7 @@ static uint8_t save_post(void)
         strcat(line, "/append");
         p = ui_dec(json, seq);                     /* the "<seq>\n" prefix */
         *p++ = '\n';
-        if (!put(line, (uint8_t *) json, p - json, doc + sent, n, "Saved in part; F1 sends the rest"))
+        if (!put(line, (uint8_t *) json, p - json, doc + sent, n, "Saved in part; " KN_SAVE " sends the rest"))
             return 0;
         net_close();
         sent += n;
@@ -361,12 +358,12 @@ static uint8_t write_post(const char *heading)
     strcpy(was, post_title);
     strcat(was, "\n");
     strcat(was, post_cat);
-    ui_frame(heading, "BREAK: Back");
+    ui_frame(heading, KN_BACK ": Back");
     con_put(UI_TOP, 2, "Title:");
     ui_put_clip(UI_TOP, 13, 66, post_title);
     con_put(UI_TOP + 2, 2, "Category:");
     ui_put_clip(UI_TOP + 2, 13, 40, post_cat);
-    ui_footer("ENTER: next   BREAK: cancel   Left: delete   SHIFT+Left: clear");
+    ui_footer(KN_OK ": next   " KN_BACK ": cancel   " KN_FIELD_BS ": delete   " KN_CLEARFIELD ": clear");
     for (;;) {
         if (!field_edit(post_title, TITLE_MAX, UI_TOP, 13, 66))
             return 0;
@@ -398,8 +395,8 @@ static void new_post(void)
 /* Edits post i of the list; returns 1 when it was saved */
 static uint8_t edit_post(uint8_t i)
 {
-    ui_frame("EDIT POST", "BREAK: Back");
-    ui_put_clip(2, 1, DOC_WIDTH, titles[i]);
+    ui_frame("EDIT POST", KN_BACK ": Back");
+    ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, titles[i]);
     ui_status("Loading the post...");
     strcpy(line, "/api/posts/");
     strcat(line, ids[i]);
@@ -478,7 +475,7 @@ static uint8_t delete_post(uint8_t i)
 static void list_draw_all(list_t *l, const char *footer)
 {
     char *p;
-    ui_frame("POSTS", "BREAK: Back");
+    ui_frame("POSTS", KN_BACK ": Back");
     p = ui_dec(line, post_count);
     strcpy(p, post_count == 1 ? " post   (* = published)" : " posts   (* = published)");
     con_put(UI_TOP - 1, 1, line);
@@ -491,14 +488,14 @@ static void list_draw_all(list_t *l, const char *footer)
     list_draw(l);
 }
 
-/* The posts; ENTER does `action` (R read, E edit, P publish, D delete), the letters do the others */
+/* The posts; K_OK does `action` (R read, E edit, P publish, D delete), the letters do the others */
 static void list_posts(char action)
 {
     static const char *const footers[] = {
-        "ENTER: read   E: edit   P: publish/unpublish   D: delete   BREAK: back",
-        "ENTER: edit   R: read   P: publish/unpublish   D: delete   BREAK: back",
-        "ENTER: publish/unpublish   R: read   E: edit   D: delete   BREAK: back",
-        "ENTER: delete   R: read   E: edit   P: publish/unpublish   BREAK: back"
+        KN_OK ": read   E: edit   P: publish/unpublish   D: delete   " KN_BACK ": back",
+        KN_OK ": edit   R: read   P: publish/unpublish   D: delete   " KN_BACK ": back",
+        KN_OK ": publish/unpublish   R: read   E: edit   D: delete   " KN_BACK ": back",
+        KN_OK ": delete   R: read   E: edit   P: publish/unpublish   " KN_BACK ": back"
     };
     const char *footer;
     list_t l;
@@ -509,12 +506,12 @@ static void list_posts(char action)
     if (action == 'E') footer = footers[1];
     if (action == 'P') footer = footers[2];
     if (action == 'D') footer = footers[3];
-    l.row = UI_TOP; l.col = 1; l.width = 77; l.height = 17;
+    l.row = UI_TOP; l.col = 1; l.width = 77; l.height = UI_ROWS - 1;
     l.sel = 0; l.top = 0;
     l.item = post_row; l.ctx = 0; l.inactive = 0;
     for (;;) {
         if (reload) {
-            ui_frame("POSTS", "BREAK: Back");
+            ui_frame("POSTS", KN_BACK ": Back");
             ui_status("Loading posts...");
             if (!load_posts()) {
                 con_getkey();
@@ -530,11 +527,11 @@ static void list_posts(char action)
         list_draw_all(&l, footer);
         for (;;) {
             key = con_getkey();
-            if (key == KEY_BREAK || key == 'q' || key == 'Q')
+            if (key == K_BACK || key == 'q' || key == 'Q')
                 return;
             if (!post_count)
                 continue;
-            if (key == KEY_ENTER)
+            if (key == K_OK)
                 key = action;
             if (key >= 'a' && key <= 'z')
                 key -= 32;
@@ -605,7 +602,7 @@ static void stats(void)
     char *p;
     static char label[24];
 
-    ui_frame("STATS", "BREAK: Back");
+    ui_frame("STATS", KN_BACK ": Back");
     ui_status("Loading...");
     if (!get("/api/stats", 0, "Could not load the stats")) {
         con_getkey();
@@ -642,7 +639,7 @@ static void stats(void)
     }
     ui_text(UI_TOP + 2, 42, "Categories");
     most = 0;
-    for (count = 0; count < 15; count++) {
+    for (count = 0; count < UI_ROWS - 3; count++) {
         strcpy(sel, "/categories/");
         p = ui_dec(sel + 12, count);
         strcpy(p, "/count");
@@ -663,11 +660,11 @@ static void stats(void)
     net_close();
     if (!count)
         ui_text(UI_TOP + 3, 42, "(none)");
-    ui_footer("BREAK: back");
+    ui_footer(KN_BACK ": back");
     ui_status("");
     for (;;) {
         i = con_getkey();
-        if (i == KEY_BREAK || i == 'q' || i == 'Q')
+        if (i == K_BACK || i == 'q' || i == 'Q')
             return;
     }
 }
@@ -678,14 +675,14 @@ static void network_status(void)
 {
     int key;
     for (;;) {
-        ui_frame("NETWORK STATUS", "BREAK: Back");
+        ui_frame("NETWORK STATUS", KN_BACK ": Back");
         con_put(UI_TOP, 2, "Server URL:");
         ui_put_clip(UI_TOP, 15, 64, server_url);
         con_put(UI_TOP + 1, 2, "API key:");
         con_put(UI_TOP + 1, 15, api_key[0] ? "set" : "not set (posts cannot be listed or changed)");
-        ui_footer("T: test the server   BREAK: back");
+        ui_footer("T: test the server   " KN_BACK ": back");
         key = con_getkey();
-        if (key == KEY_BREAK || key == 'q' || key == 'Q')
+        if (key == K_BACK || key == 'q' || key == 'Q')
             return;
         if (key != 't' && key != 'T')
             continue;
@@ -714,24 +711,24 @@ static void configuration(void)
     uint8_t sel_row = 0, i;
     int key;
     for (;;) {
-        ui_frame("CONFIGURATION", "BREAK: Back");
+        ui_frame("CONFIGURATION", KN_BACK ": Back");
         for (i = 0; i < 2; i++) {
             con_put(UI_TOP + i * 2, 1, i == sel_row ? ">" : " ");
             con_put(UI_TOP + i * 2, 3, config_labels[i]);
             ui_put_clip(UI_TOP + i * 2, 15, 64, i ? api_key : server_url);
         }
-        ui_footer("Up/Down: choose   ENTER: edit   BREAK: back");
+        ui_footer("Up/Down: choose   " KN_OK ": edit   " KN_BACK ": back");
         key = con_getkey();
-        if (key == KEY_BREAK || key == 'q' || key == 'Q')
+        if (key == K_BACK || key == 'q' || key == 'Q')
             return;
-        if (key == KEY_UP || key == KEY_DOWN) {
+        if (key == K_UP || key == K_DOWN) {
             sel_row ^= 1;
             continue;
         }
-        if (key != KEY_ENTER)
+        if (key != K_OK)
             continue;
-        ui_status("ENTER: save   BREAK: cancel   Left: delete   SHIFT+Left: clear");
-        if (field_edit(sel_row ? api_key : server_url, sel_row ? KEY_MAX : URL_MAX,
+        ui_status(KN_OK ": save   " KN_BACK ": cancel   " KN_FIELD_BS ": delete   " KN_CLEARFIELD ": clear");
+        if (field_edit(sel_row ? api_key : server_url, sel_row ? KEYLEN_MAX : URL_MAX,
                        UI_TOP + sel_row * 2, 15, 64)) {
             ui_status_wait(settings_save() ? "Saved. Press any key." : "Could not save to the FujiNet. Press any key.");
         }
@@ -762,16 +759,16 @@ static char main_menu(uint8_t *last)
     l.count = MENU_N; l.sel = *last; l.top = 0;
     l.item = menu_row; l.ctx = 0; l.inactive = 0;
     list_draw(&l);
-    con_put(19, 1, "Server:");
-    ui_put_clip(19, 9, 70, server_url);
-    ui_footer("Up/Down + ENTER, or 1-8 / Q");
+    con_put(UI_TOP + UI_ROWS - 2, 1, "Server:");
+    ui_put_clip(UI_TOP + UI_ROWS - 2, 9, 70, server_url);
+    ui_footer("Up/Down + " KN_OK ", or 1-8 / Q");
     for (;;) {
         key = con_getkey();
-        if (key == KEY_ENTER) {
+        if (key == K_OK) {
             *last = l.sel;
             return menu_labels[l.sel][0];
         }
-        if (key == KEY_BREAK || key == 'q' || key == 'Q')
+        if (key == K_BACK || key == 'q' || key == 'Q')
             return 'Q';
         if (key >= '1' && key <= '8') {
             *last = key - '1';

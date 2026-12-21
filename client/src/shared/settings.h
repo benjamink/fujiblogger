@@ -5,10 +5,10 @@
 #include <stdint.h>
 
 #define URL_MAX 63      /* an appkey holds 64 bytes */
-#define KEY_MAX 40
+#define KEYLEN_MAX 40   /* the API key */
 
 extern char server_url[URL_MAX + 1];
-extern char api_key[KEY_MAX + 1];
+extern char api_key[KEYLEN_MAX + 1];
 
 /* Read both values; a missing one keeps its default. */
 void settings_load(void);

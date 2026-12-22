@@ -11,16 +11,17 @@ fujiblogger/   (repo: fuji-blog)
 ├── client/                  # Apple IIc client (CC65 + MekkoGX)
 │   ├── Makefile             # Build configuration (MekkoGX template)
 │   ├── mekkogx/             # MekkoGX cross-platform build framework
-│   └── src/
-│       ├── main.c           # Client entry point
-│       ├── blog_client.c    # Blog UI and menu handling
-│       ├── network.c        # FujiNet HTTP transport
-│       ├── api.c            # Server API communication layer
-│       └── qrcode.c         # QR encoder + lo-res renderer (API key handoff)
-│   ├── src/shared/          # Machine-independent app for Model 4 and MS-DOS: app.c (menus), doc, editor,
-│   │                        #   settings, nio_net.c, net.h, ui.h (each machine has a platform.h)
-│   ├── src/model4/          # TRS-80 Model 4/4P platform code (make model4; see its README.md)
-│   ├── src/msdos/           # MS-DOS platform code (make msdos; see its README.md): FUJIBLOG.EXE
+│   ├── src/
+│   │   ├── main.c           # Client entry point
+│   │   ├── blog_client.c    # Blog UI and menu handling
+│   │   ├── network.c        # FujiNet HTTP transport
+│   │   ├── api.c            # Server API communication layer
+│   │   ├── qrcode.c         # QR encoder + lo-res renderer (API key handoff)
+│   │   ├── shared/          # Machine-independent app for Model 4 and MS-DOS: app.c (menus), doc,
+│   │   │                    #   editor, settings, ui_common.c, nio_net.c, net.h, ui.h
+│   │   │                    #   (each machine has a platform.h)
+│   │   ├── model4/          # TRS-80 Model 4/4P platform code (make model4; see its README.md)
+│   │   └── msdos/           # MS-DOS platform code (make msdos; see its README.md): FUJIBLOG.EXE
 │   │                        #   (direct COM port), FUJIBLF5.EXE (via fujinet-nio's FUJINET.SYS, INT F5h)
 │   ├── support/{model4,msdos}/  # build.sh and the MAME / QEMU smoke tests
 │   └── tests/host/          # gcc host tests of the shared and DOS code (make -C client/tests/host)

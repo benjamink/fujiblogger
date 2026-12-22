@@ -11,7 +11,7 @@ menu item with FUJIBLF5.EXE, and the post list with FUJIBLOG.EXE. Not yet run on
 
 | Program | Talks to the FujiNet |
 |---|---|
-| `FUJIBLOG.EXE` | itself, on COM1 (`/COM2` for COM2). No driver needed |
+| `FUJIBLOG.EXE` | itself, on COM1 (`/COM2` for COM2). No driver needed; refuses to start when `FUJINET.SYS` is loaded (it would fight the driver for the port) |
 | `FUJIBLF5.EXE` | through fujinet-nio's `FUJINET.SYS` (the NIO build) on INT F5h. Refuses to start without it |
 
 Use FUJIBLF5 when `FUJINET.SYS` is already loaded from CONFIG.SYS and has the serial port (for FujiNet disk
@@ -57,7 +57,8 @@ Ctrl+C and Ctrl+Break are ignored.
 ## Display
 
 The program picks its colours from the BIOS video mode: mode 7 (MDA, Hercules) and mode 2 are mono (bold,
-reverse and underline), mode 3 is colour. `/M` and `/C` override that. The 43 and 50 line EGA/VGA screens
+reverse and underline), mode 3 is colour. `/M` and `/C` override that. **On a monochrome monitor, use
+`/M`**: an AT&T 6300 with its monochrome monitor usually runs mode 3, so it gets the colours by default. The 43 and 50 line EGA/VGA screens
 are put back to 25 lines (the current mode set again, so a mono display stays mono) and restored on exit,
 and the mode is put back on exit.
 
@@ -65,7 +66,12 @@ and the mode is put back on exit.
 
 - With no FujiNet answering, an error appears after about 45 s with FUJIBLF5 (`FUJINET.SYS` waits its default
   15 s, three tries; put `FUJI_NET_TIMEOUT_MS=` and `FUJI_NIO_RETRIES=` on its CONFIG.SYS line to shorten
-  that) and about 55 s with FUJIBLOG (fujinet-nio-lib's retries).
+  that) and after about 8 s with FUJIBLOG (fujinet-nio-lib's 5 s reply timeout). FUJIBLOG used to take
+  55 s: msdos-serial times each 10 ms poll of that wait in 55 ms BIOS ticks, so `build.sh` builds the library
+  with `-DFN_SESSION_READ_POLL_TIMEOUT=110` (two ticks a poll).
+- At start-up the settings are read from the FujiNet. When the first read gets no answer the second is not
+  tried, so with no FujiNet the main menu (Configuration, Quit) appears after one wait: about 8 s with FUJIBLOG,
+  about 45 s with FUJIBLF5 and the driver's defaults.
 - The FUJIBLF5 build sends 496-byte NIO packets (`FUJINET.SYS` carries at most 512 bytes). The HTTP protocol
   is the same on every machine: 480-character slices of a post's text, 512-byte `/append` chunks, `?key=`.
 
@@ -76,7 +82,7 @@ MS-DOS, the driver and the program, as `CHKDSK` reports them in the smoke test (
 | | MS-DOS 6.22 | MS-DOS 3.30a |
 |---|---|---|
 | FUJIBLF5.EXE + FUJINET.SYS | 162.8 KB | 149.0 KB |
-| FUJIBLOG.EXE | 117.9 KB | 103.8 KB |
+| FUJIBLOG.EXE | 118.0 KB | 103.9 KB |
 
 Each EXE needs about 50 KB to run (a 25 KB image and its `minalloc`).
 
@@ -100,7 +106,8 @@ README.TXT, and no `FUJINET.SYS`.
 
 Needs Open Watcom (`/opt/watcom`, or `WATCOM=<dir>`), mtools, python3 and git. `support/msdos/build.sh`
 fetches fujinet-nio-lib at the same pinned commit as the Model 4 build into `_cache/`; `NIO_LIB=<dir>` uses a
-local checkout. The repository is GPL-3.0 and the EXEs link its code.
+local checkout. The EXEs link fujinet-nio-lib, which is GPL-3.0, so they are covered by its licence.
+FujiBlogger itself has no licence yet.
 
 ## Testing
 
@@ -115,6 +122,8 @@ the POSIX fujinet-nio (`NIO_BIN`, the `fujibus-tcp-debug` build) with QEMU's COM
 copies of an MS-DOS 6.22 boot floppy (`DOS_FLOPPY`, whose CONFIG.SYS loads `FUJINET.SYS`) and of the AT&T
 3.30a startup disk (`DOS33_FLOPPY`), with the EXE put on, types into QEMU and reads the text screen back.
 It checks each menu item with FUJIBLF5, Ctrl+C and Ctrl+Break, the video mode on quit, Network Status with the
-FujiNet stopped, and the list with FUJIBLOG; then prints the memory figures above. It exits 77 ("skipped") if
+FujiNet stopped (Ctrl+Break pressed while it waits), that FUJIBLOG refuses to start beside `FUJINET.SYS`, the
+list with FUJIBLOG, its "FujiNet not answering" within 20 s, and its start with nothing on COM1 (main menu
+within 20 s, then Q); then prints the memory figures above. It exits 77 ("skipped") if
 the 6.22 floppy, `NIO_BIN`, QEMU or mtools is missing. A missing 3.30a floppy skips only the 3.30a pass
-("MS-DOS 3.30a not run"), and the run still ends in SMOKE OK. It takes about 6 minutes.
+("MS-DOS 3.30a not run"), and the run still ends in SMOKE OK. It takes about 5 minutes.

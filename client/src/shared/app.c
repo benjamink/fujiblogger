@@ -787,7 +787,7 @@ int app_run(void)
 
     net_init();
     ui_frame("", 0);
-    ui_status("Reading settings from the FujiNet...");
+    ui_status("Reading settings from the FujiNet (up to a minute if it does not answer)...");
     settings_load();
 
     for (;;) {

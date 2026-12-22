@@ -36,7 +36,9 @@ int16_t net_read(uint8_t *buf, uint16_t cap);
 void net_close(void);
 
 /* Appkeys, as on the other FujiNet machines (fujinet-nio keeps them in persist:///FujiNet/).
- * Values are at most 64 bytes. read returns the length, 0 if missing or on failure. */
+ * Values are at most 64 bytes. read returns the length, 0 if missing or on failure, and
+ * NET_APPKEY_NOFUJINET (dst "") when the FujiNet did not answer. */
+#define NET_APPKEY_NOFUJINET 0xFFFF
 uint16_t net_appkey_read(uint16_t creator, uint8_t app, uint8_t key, char *dst, uint16_t max);
 uint8_t net_appkey_write(uint16_t creator, uint8_t app, uint8_t key, const char *src);
 

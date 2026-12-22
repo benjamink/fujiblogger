@@ -15,7 +15,10 @@ static char tmp[URL_MAX + 1];
 
 void settings_load(void)
 {
-    if (net_appkey_read(AK_CREATOR, AK_APP, AK_URL, tmp, URL_MAX))
+    uint16_t n = net_appkey_read(AK_CREATOR, AK_APP, AK_URL, tmp, URL_MAX);
+    if (n == NET_APPKEY_NOFUJINET)
+        return;                 /* the key would wait as long again */
+    if (n)
         strcpy(server_url, tmp);
     if (net_appkey_read(AK_CREATOR, AK_APP, AK_APIKEY, tmp, KEYLEN_MAX))
         strcpy(api_key, tmp);

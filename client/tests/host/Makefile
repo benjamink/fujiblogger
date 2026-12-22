@@ -17,6 +17,7 @@ SRC_DIR = ../../src/shared
 DOS_DIR = ../../src/msdos
 SRCS_test_doc = $(SRC_DIR)/doc.c
 SRCS_test_nio_net = $(SRC_DIR)/nio_net.c fake/fn_raw_fake.c
+SRCS_test_settings = $(SRC_DIR)/settings.c $(SRC_DIR)/nio_net.c fake/fn_raw_fake.c
 SRCS_test_keys = $(DOS_DIR)/keys.c
 SRCS_test_glyph = $(DOS_DIR)/glyph.c
 SRCS_test_vmode = $(DOS_DIR)/vmode.c
@@ -37,7 +38,7 @@ test_nio_net_f5: test_nio_net.c tap.h $(SRCS_test_nio_net) $(HDRS) | nio_inc
 	$(CC) $(CFLAGS) -DNIO_CHUNK=496 -DFAKE_LINK_LOST -o $@ $< $(SRCS_test_nio_net)
 
 # A clear message rather than the compiler's "No such file"
-test_nio_net: | nio_inc
+test_nio_net test_settings: | nio_inc
 nio_inc:
 	@test -f $(NIO_INC)/fujinet-nio.h || { \
 	    echo "fujinet-nio-lib headers not found: run make model4 from client/ or set NIO_INC="; exit 1; }

@@ -8,8 +8,9 @@
   Read. The FujiNet keeps the body for repeated queries, but only if nothing
   read the raw body first.
 
-  Appkeys are fujinet-nio-lib's legacy appkey calls
-  (persist:///FujiNet/<creator><app><key>.key on the FileDevice), also over fn_raw_call().
+  Appkeys are fujinet-nio-lib's legacy appkey files (persist:///FujiNet/<creator><app><key>.key
+  on the FileDevice): written with its fuji_write_appkey, read here with the same request as its
+  fuji_read_appkey, so that a FujiNet that does not answer can be told from a missing key.
 */
 
 #include <stdint.h>
@@ -34,6 +35,8 @@
 #define CHUNK NIO_CHUNK
 
 #define DEV_NET   0xFD
+#define DEV_FILE  0xFE
+#define CMD_FILE_READ 0x03
 #define CMD_OPEN  0x01
 #define CMD_READ  0x02
 #define CMD_WRITE 0x03
@@ -57,13 +60,17 @@ static uint8_t *puthdr(uint8_t *p) { *p++ = 1; return put16(p, handle); }
 static uint16_t le16(const uint8_t *p) { return p[0] | (p[1] << 8); }
 
 /* One request, the reply left in rep/rlen; retries NotReady and DeviceBusy.
-   1 when the NIO answered Ok. */
-static uint8_t call(uint8_t cmd, uint16_t len)
+   1 when the NIO answered Ok. Once the FujiNet did not answer, sends nothing until net_open: each
+   call would wait the whole timeout again. */
+static uint8_t call_dev(uint8_t dev, uint8_t cmd, uint16_t len)
 {
     static fn_raw_response_t resp;
     uint16_t tries = 0;
+    rlen = 0;
+    if (transport_failed)
+        return 0;
     for (;;) {
-        if (fn_raw_call(DEV_NET, cmd, req, len, rep, sizeof(rep), &resp) != FN_OK) {
+        if (fn_raw_call(dev, cmd, req, len, rep, sizeof(rep), &resp) != FN_OK) {
             transport_failed = 1;
             rlen = 0;
             return 0;
@@ -80,6 +87,11 @@ static uint8_t call(uint8_t cmd, uint16_t len)
         return 0;
     }
     return resp.status == 0;
+}
+
+static uint8_t call(uint8_t cmd, uint16_t len)
+{
+    return call_dev(DEV_NET, cmd, len);
 }
 
 uint8_t net_open(uint8_t method, const char *url, uint16_t body_len)
@@ -188,15 +200,41 @@ void net_close(void)
  * Appkeys
  */
 
+#define AK_SIZE 64                                 /* an appkey's bytes (DEFAULT size) */
+
+static uint8_t *puthex(uint8_t *p, uint8_t v)
+{
+    static const char hex[] = "0123456789abcdef";
+    *p++ = hex[v >> 4];
+    *p++ = hex[v & 15];
+    return p;
+}
+
 uint16_t net_appkey_read(uint16_t creator, uint8_t app, uint8_t key, char *dst, uint16_t max)
 {
-    static uint8_t tmp[66];
     uint16_t n = 0;
-    fuji_set_appkey_details(creator, app, DEFAULT);
-    if (!fuji_read_appkey(key, &n, tmp) || n > sizeof(tmp))
-        n = 0;
+    uint8_t *q = req;
+    *q++ = 1;                                      /* version */
+    q = put16(q, 31);
+    memcpy(q, "persist:///FujiNet/", 19);
+    q = puthex(q + 19, creator >> 8);
+    q = puthex(q, creator & 255);
+    q = puthex(q, app);
+    q = puthex(q, key);
+    memcpy(q, ".key", 4);
+    q = put16(q + 4, 0); q = put16(q, 0);          /* offset (u32) */
+    q = put16(q, AK_SIZE);
+    transport_failed = 0;
+    dst[0] = 0;
+    if (!call_dev(DEV_FILE, CMD_FILE_READ, q - req))
+        return transport_failed ? NET_APPKEY_NOFUJINET : 0;
+    if (rlen < 10 || rep[0] != 1 || le16(rep + 4) || le16(rep + 6))
+        return 0;
+    n = le16(rep + 8);
+    if (n > AK_SIZE || 10 + n > rlen)
+        return 0;
     if (n > max) n = max;
-    memcpy(dst, tmp, n);
+    memcpy(dst, rep + 10, n);
     dst[n] = 0;
     /* A missing key can read as success with a length and no text (fujinet-lib over the RS-232
        firmware); the Apple II client checks for that the same way. */

@@ -12,6 +12,8 @@
 #define CMD_INFO  0x05
 #define CMD_XLATE 0x07
 #define ST_BUSY   3
+#define DEV_FILE  0xFE
+#define CMD_FILE_READ 0x03
 
 /* Body bytes per Write: nio_net.c's default, or the -DNIO_CHUNK a build gives it */
 #ifndef NIO_CHUNK
@@ -123,6 +125,78 @@ static void test_transport_error(void)
     CHECK_INT(fake_calls, 1);
 }
 
+/* Once the FujiNet did not answer, the rest of the request is not sent: each call would wait again */
+static void test_no_call_after_link_failure(void)
+{
+    char buf[NET_JSON_MIN];
+    fake_reset();
+    fake_reply(FN_ERR_TIMEOUT, 0, 0, 0);
+    CHECK_INT(net_open(NET_GET, "http://h/x", 0), NET_NOFUJINET);
+    CHECK_INT(net_result(), NET_NOFUJINET);
+    CHECK_INT(net_json("/id", buf, sizeof(buf)), -1);
+    net_close();
+    CHECK_INT(fake_calls, 1);
+    /* the next request tries again */
+    fake_reply(FN_OK, 0, open_ok, sizeof(open_ok));
+    CHECK_INT(net_open(NET_GET, "http://h/x", 0), NET_OK);
+    CHECK_INT(fake_calls, 2);
+}
+
+/* A FileDevice Read reply: version 1, offset 0, the length at bytes 8-9, then the data */
+static void appkey_reply(const char *value)
+{
+    uint8_t r[10 + 64];
+    uint16_t n = (uint16_t)strlen(value);
+    memset(r, 0, sizeof(r));
+    r[0] = 1;
+    r[1] = 1;                       /* eof */
+    r[8] = n & 255; r[9] = n >> 8;
+    memcpy(r + 10, value, n);
+    fake_reply(FN_OK, 0, r, (uint16_t)(10 + n));
+}
+
+static void test_appkey_read(void)
+{
+    /* as fujinet-nio-lib's fuji_read_appkey builds it: the 31-byte URI, offset 0, 64 bytes */
+    static const char uri[] = "persist:///FujiNet/bee50101.key";
+    char dst[65];
+    fake_reset();
+    appkey_reply("http://blog");
+    CHECK_INT(net_appkey_read(0xBEE5, 1, 1, dst, 63), 11);
+    CHECK_STR(dst, "http://blog");
+    CHECK_INT(fake_calls, 1);
+    CHECK_INT(fake_reqs[0].device, DEV_FILE);
+    CHECK_INT(fake_reqs[0].command, CMD_FILE_READ);
+    CHECK_INT(fake_reqs[0].len, 40);
+    CHECK_INT(fake_reqs[0].data[0], 1);
+    CHECK_INT(le16(fake_reqs[0].data + 1), 31);
+    CHECK(memcmp(fake_reqs[0].data + 3, uri, 31) == 0);
+    CHECK_INT(le16(fake_reqs[0].data + 34), 0);
+    CHECK_INT(le16(fake_reqs[0].data + 36), 0);
+    CHECK_INT(le16(fake_reqs[0].data + 38), 64);
+
+    /* cut to max */
+    fake_reset();
+    appkey_reply("0123456789");
+    CHECK_INT(net_appkey_read(0xBEE5, 1, 1, dst, 4), 4);
+    CHECK_STR(dst, "0123");
+
+    /* a missing key: the FujiNet answers NotFound */
+    fake_reset();
+    fake_reply(FN_OK, 2, 0, 0);
+    strcpy(dst, "old");
+    CHECK_INT(net_appkey_read(0xBEE5, 1, 0, dst, 63), 0);
+    CHECK_STR(dst, "");
+
+    /* nothing answers */
+    fake_reset();
+    fake_reply(FN_ERR_TIMEOUT, 0, 0, 0);
+    strcpy(dst, "old");
+    CHECK_INT(net_appkey_read(0xBEE5, 1, 0, dst, 63), NET_APPKEY_NOFUJINET);
+    CHECK_STR(dst, "");
+    CHECK_INT(fake_calls, 1);
+}
+
 #ifdef FAKE_LINK_LOST
 /* DOS FUJINET.SYS: an IOError is the FujiNet not answering only when the driver lost the link */
 static void test_link_lost(void)
@@ -135,6 +209,19 @@ static void test_link_lost(void)
     fake_link_lost = 0;
     fake_reply(FN_OK, 5, 0, 0);
     CHECK_INT(net_open(NET_GET, "http://h/x", 0), NET_FAILED);
+}
+
+static void test_appkey_link_lost(void)
+{
+    char dst[65];
+    fake_reset();
+    fake_link_lost = 1;
+    fake_reply(FN_OK, 5, 0, 0);
+    CHECK_INT(net_appkey_read(0xBEE5, 1, 0, dst, 63), NET_APPKEY_NOFUJINET);
+    fake_reset();
+    fake_link_lost = 0;
+    fake_reply(FN_OK, 5, 0, 0);
+    CHECK_INT(net_appkey_read(0xBEE5, 1, 0, dst, 63), 0);
 }
 #endif
 
@@ -180,8 +267,11 @@ int main(void)
     test_write_chunks();
     test_result_mapping();
     test_transport_error();
+    test_no_call_after_link_failure();
+    test_appkey_read();
 #ifdef FAKE_LINK_LOST
     test_link_lost();
+    test_appkey_link_lost();
 #endif
     test_busy_retry();
     test_json();

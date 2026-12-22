@@ -1,4 +1,4 @@
-/* fn_raw_fake.c -- the scripted fn_raw_call (see fn_raw_fake.h), and the legacy appkey calls
+/* fn_raw_fake.c -- the scripted fn_raw_call (see fn_raw_fake.h), and the legacy appkey writes
  * nio_net.c links against, stubbed out. */
 #include <string.h>
 #include "fujinet-nio.h"
@@ -62,13 +62,6 @@ uint8_t fn_raw_call(uint8_t device, uint8_t command,
 void fuji_set_appkey_details(uint16_t creator_id, uint8_t app_id, enum AppKeySize keysize)
 {
     (void)creator_id; (void)app_id; (void)keysize;
-}
-
-bool fuji_read_appkey(uint8_t key_id, uint16_t *count, uint8_t *data)
-{
-    (void)key_id; (void)data;
-    *count = 0;
-    return false;
 }
 
 bool fuji_write_appkey(uint8_t key_id, uint16_t count, uint8_t *data)

@@ -116,4 +116,5 @@ copies of an MS-DOS 6.22 boot floppy (`DOS_FLOPPY`, whose CONFIG.SYS loads `FUJI
 3.30a startup disk (`DOS33_FLOPPY`), with the EXE put on, types into QEMU and reads the text screen back.
 It checks each menu item with FUJIBLF5, Ctrl+C and Ctrl+Break, the video mode on quit, Network Status with the
 FujiNet stopped, and the list with FUJIBLOG; then prints the memory figures above. It exits 77 ("skipped") if
-a floppy, `NIO_BIN`, QEMU or mtools is missing. It takes about 6 minutes.
+the 6.22 floppy, `NIO_BIN`, QEMU or mtools is missing. A missing 3.30a floppy skips only the 3.30a pass
+("MS-DOS 3.30a not run"), and the run still ends in SMOKE OK. It takes about 6 minutes.

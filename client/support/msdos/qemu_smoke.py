@@ -19,7 +19,8 @@ Run by `make msdos-smoke` from client/. Needs qemu-system-i386, uv, mtools and:
   DOS33_FLOPPY  MS-DOS 3.30a's startup disk (default the AT&T OEM disk 1 of 4 in ~/Downloads; CHKDSK.COM
               comes from disk 2 beside it if there); only copied, and without it 3.30a is not run
   NIO_BIN     default ~/dev/fujinet-nio-workspace/repos/fujinet-nio/build/fujibus-tcp-debug/fujinet-nio
-Exits 77 ("skipped") when one is missing, non-zero on the first failed check."""
+Exits 77 ("skipped") when the 6.22 floppy, NIO_BIN, QEMU or mtools is missing (a missing 3.30a floppy
+only skips the 3.30a pass), non-zero on the first failed check."""
 import json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))

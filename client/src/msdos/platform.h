@@ -36,6 +36,8 @@
 
 /* A waiting key in con_getkey()'s codes, or -1 */
 int kbd_poll(void);
+/* Waits for a key, but no longer than about this many seconds */
+void kbd_wait(uint8_t seconds);
 /* The display character for a byte >= 80h at p (a UTF-8 lead or a stray byte), in CP437, '?' for
  * what CP437 lacks */
 char plat_glyph(const uint8_t *p, const uint8_t *end);

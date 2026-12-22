@@ -6,12 +6,16 @@
 ; FujiNet client (nioclient, fujinet-nio build only) D000h-DFFFh; FUJIDRV,
 ; when LS-DOS was booted from the FujiNet, from E000h up.
 ;
+; The splash screen (splash/) is loaded at A000h, inside bss, and runs before bss
+; is cleared.
+;
 ; Every stored section comes before bss, so the /CMD can end where bss starts
 ; (support/model4/mkcmd.py checks it); bss is cleared here.
         MODULE  crt0
         EXTERN  _main
         EXTERN  __bss_compiler_head, __tail
         PUBLIC  ls_exit
+        DEFC    SPLASH = 0xA000 ; as in support/model4/mkcmd.py
 
         SECTION CODE
         SECTION code_compiler
@@ -37,6 +41,7 @@
 start:
         ld      (saved_sp),sp
         ld      sp,0xD000       ; LS-DOS enters on a small system stack
+        call    SPLASH
         ld      hl,__tail
         ld      de,__bss_compiler_head
         or      a

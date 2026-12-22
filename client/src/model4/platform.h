@@ -15,6 +15,9 @@
 #define UI_FOOT   23    /* key help row */
 #define UI_BAR_CHAR '*'       /* a whole cell of a stats bar */
 
+#define A_NORMAL  0           /* colour roles are the DOS console's: the 4 has none */
+#define con_attr(role) ((void) 0)
+
 /* Logical keys, in con_getkey()'s codes. CLEAR alone sends nothing, and Left sends the Backspace code. */
 #define K_BACK  KEY_BREAK
 #define K_OK    KEY_ENTER
@@ -48,6 +51,8 @@
 
 /* A waiting key in con_getkey()'s codes, or -1 */
 int kbd_poll(void);
+/* Waits for a key, but no longer than about this many seconds (only in the splash program, splash/) */
+void kbd_wait(uint8_t seconds);
 /* The display character for a byte >= 80h at p (a UTF-8 lead or a stray byte): always '?' on the 4,
  * where 80h-BFh are block graphics */
 char plat_glyph(const uint8_t *p, const uint8_t *end);

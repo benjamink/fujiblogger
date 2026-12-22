@@ -15,7 +15,7 @@ boot-trs80-4p checkout with its LS-DOS image and 4P ROMs (BOOT_4P, default
   NIO_BIN  default ~/dev/fujinet-nio-workspace/repos/fujinet-nio/build/fujibus-rs232-debug/fujinet-nio
   FN_DIST  default ~/dev/fujinet-firmware/build/dist (fujinet, data/; built with FUJINET_TARGET=RS232)
 Set MAME4P_WINDOW=1 to watch. Exits non-zero on the first failed check."""
-import json, os, secrets, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIENT = os.path.dirname(os.path.dirname(HERE))
@@ -26,6 +26,7 @@ BOOT = os.environ.get("BOOT_4P", os.path.join(WS, "external", "boot-trs80-4p"))
 NIO = os.environ.get("NIO_BIN", os.path.join(WS, "repos", "fujinet-nio", "build", "fujibus-rs232-debug", "fujinet-nio"))
 FN_DIST = os.path.expanduser(os.environ.get("FN_DIST", "~/dev/fujinet-firmware/build/dist"))
 KEY = "4p-smoke-key"
+VERSION = re.search(r"^VERSION = (\S+)", open(os.path.join(CLIENT, "Makefile")).read(), re.M).group(1)
 
 sys.path.insert(0, BOOT)
 from tests.test_mame_config import TEST_DROP  # noqa: E402
@@ -185,6 +186,8 @@ def main():
 
         print("first start (%s)" % FUJINET)
         mame.type("FUJIBLOG\n")
+        check(mame, "Press any key...")                    # the splash screen, then on without a key
+        check(mame, "FujiBlogger V" + VERSION)
         check(mame, "MAIN MENU")
         check(mame, "fujiblogger.example.com")             # nothing saved yet: the default URL
 

@@ -83,6 +83,13 @@ $(SPLASH_BIN): $(SPLASH_ASM) $(SPLASH_CSRC) $(SPLASH_LOGO_HGR) apple2-splash.cfg
 	    build/apple2/splash_main.o \
 	    $(CC65_LIB)/apple2.lib
 
+# The Model 4's and MS-DOS's splash logo, in their block graphics (shown by src/shared/splash.c)
+src/model4/splash/splash_art.c: splash/gen_text.py
+	python3 $< model4 $@
+
+src/msdos/splash_art.c: splash/gen_text.py
+	python3 $< msdos $@
+
 # If you need to add extra platform-specific steps, do it below:
 #   coco/r2r:: coco/custom-step1
 #   coco/r2r:: coco/custom-step2
@@ -101,7 +108,7 @@ $(SPLASH_BIN): $(SPLASH_ASM) $(SPLASH_CSRC) $(SPLASH_LOGO_HGR) apple2-splash.cfg
 # see src/model4/README.md.
 .PHONY: model4 model4-smoke
 
-model4:
+model4: src/model4/splash/splash_art.c
 	FUJINET=$(or $(FUJINET),nio) ./support/model4/build.sh
 
 # Drives the built program in MAME against a local server (src/model4/README.md)
@@ -117,7 +124,7 @@ model4-smoke: model4
 # fujinet-nio-lib (NIO_LIB=<dir> uses a local one).
 .PHONY: msdos msdos-smoke
 
-msdos:
+msdos: src/msdos/splash_art.c
 	BAUD=$(or $(BAUD),19200) ./support/msdos/build.sh
 
 # Drives both EXEs in QEMU (MS-DOS 6.22 floppy, DOS_FLOPPY=; and 3.30a, DOS33_FLOPPY=) against a local server and the

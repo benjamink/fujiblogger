@@ -16,7 +16,9 @@ int main(void)
     CHECK_INT(key_translate(0x5300), K_DEL);
     CHECK_INT(key_translate(0x3B00), K_HELP);
     CHECK_INT(key_translate(0x3C00), K_SAVE);
-    CHECK_INT(key_translate(0x3D00), -1);       /* F3: unused */
+    CHECK_INT(key_translate(0x3D00), K_PUB);
+    CHECK_INT(key_translate(0x3E00), K_KILL);
+    CHECK_INT(key_translate(0x3F00), -1);       /* F5: unused */
     CHECK_INT(key_translate(0x0000), -1);       /* Ctrl+Break */
 
     /* grey keys: AL E0h, treated like the scan code */

@@ -23,8 +23,12 @@ monitor usually runs the colour video mode, so it gets colours otherwise.
 Serial port: FUJIBLOG.EXE runs the port at @BAUD@ baud, 8N1 (8 data bits,
 no parity, 1 stop bit). Set the FujiNet's serial port to the same.
 
-Set the server URL and the API key under 8. Configuration. They are kept
+Set the server URL and the API key under 5. Configuration. They are kept
 on the FujiNet.
 
 Keys: arrows move, Enter chooses, Esc goes back, PgUp/PgDn page,
 F1 help, F2 or Ctrl+S saves, Ctrl+Y clears a field.
+
+2. Edit Posts reads and edits. With a post open, E edits its text, T its
+title and category, P publishes or unpublishes it, D deletes it. While
+editing, F3 publishes or unpublishes and F4 deletes.

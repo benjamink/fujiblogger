@@ -3,7 +3,8 @@
  * The content rows show the text, wrapped as the viewer wraps it; typing inserts. Keys (platform.h):
  *   arrows move, K_HOME/K_END start/end of line, K_PGUP/K_PGDN a page,
  *   K_BS deletes the character before the cursor, K_DEL the one under it,
- *   K_OK a new line, K_SAVE saves, K_BACK leaves, K_HELP shows the keys (ui_editor_help).
+ *   K_OK a new line, K_SAVE saves, K_BACK leaves, K_HELP shows the keys (ui_editor_help),
+ *   K_PUB and K_KILL go to the caller's command().
  *
  * Keys that are already waiting are handled before anything is drawn, and the screen is brought up to
  * date once the keyboard is quiet: from the column of the first change, and only as far as the old or
@@ -20,7 +21,7 @@ static uint8_t changed;         /* the text changed since editor() started */
 static uint8_t shown;           /* a message is on the status row: keep the position off it until a key */
 
 static uint16_t cur;            /* the cursor: a position in doc */
-static uint16_t top;            /* first line shown */
+uint16_t ed_top;                /* first line shown */
 static uint8_t want_col;        /* the column Up/Down aim for */
 static char row[DOC_WIDTH + 1];
 static uint8_t row_len[UI_ROWS]; /* how far the text on each row reaches */
@@ -33,7 +34,7 @@ static uint8_t d_full;
 /* Line i on its row, from column `from` to where the old or the new text ends */
 static void draw_line(uint16_t i, uint8_t from)
 {
-    uint8_t r = i - top, n, end;
+    uint8_t r = i - ed_top, n, end;
     if (i < doc_lines)
         n = doc_text(i, row);
     else {
@@ -107,26 +108,26 @@ static int refresh(void)
     int key;
 
     line = doc_line_of(cur);
-    if (line < top) {
-        top = line;
+    if (line < ed_top) {
+        ed_top = line;
         d_full = 1;
-    } else if (line >= top + UI_ROWS) {
-        top = line - UI_ROWS + 1;
+    } else if (line >= ed_top + UI_ROWS) {
+        ed_top = line - UI_ROWS + 1;
         d_full = 1;
     }
     if (d_full) {
         d_full = 0;
-        d_first = top;
+        d_first = ed_top;
         d_end = DOC_ALL;
         d_at = 0;
     }
     if (d_first != DOC_ALL) {
-        to = top + UI_ROWS;                        /* not ?: with ||: sccz80 miscompiles it */
+        to = ed_top + UI_ROWS;                     /* not ?: with ||: sccz80 miscompiles it */
         if (d_end < to)
             to = d_end;
         i = d_first;
-        if (i < top) {
-            i = top;
+        if (i < ed_top) {
+            i = ed_top;
             d_at = 0;
         }
         while (i < to) {
@@ -143,12 +144,12 @@ static int refresh(void)
     d_first = DOC_ALL;
     d_end = 0;
     d_at = DOC_ALL;
-    con_cursor(UI_TOP + (line - top), 1 + col_of(line, cur));
+    con_cursor(UI_TOP + (line - ed_top), 1 + col_of(line, cur));
     if ((key = kbd_poll()) >= 0)
         return key;
     if (!shown)
         show_pos(line);
-    con_cursor(UI_TOP + (line - top), 1 + col_of(line, cur));
+    con_cursor(UI_TOP + (line - ed_top), 1 + col_of(line, cur));
     return -1;
 }
 
@@ -197,7 +198,7 @@ static void remove_at(uint16_t at)
     edited(at, doc_edit(at, end - at, 0));
 }
 
-uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
+uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t (*command)(int key), uint8_t start_changed)
 {
     uint16_t line, i;
     uint8_t moved;
@@ -207,11 +208,16 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
 
     ui_frame("EDIT", KN_SAVE ": Save");
     ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, title);
-    ui_footer(KN_SAVE ": save   " KN_BACK ": leave   " KN_HELP ": keys   " KN_BS ": delete back   "
-              KN_DEL ": delete");
+    if (command)
+        ui_footer(KN_SAVE ": save   " KN_BACK ": leave   " KN_HELP ": keys   " KN_PUB ": (un)publish   "
+                  KN_KILL ": delete post");
+    else
+        ui_footer(KN_SAVE ": save   " KN_BACK ": leave   " KN_HELP ": keys   " KN_BS ": delete back   "
+                  KN_DEL ": delete");
     doc_wrap_all();
-    cur = 0;
-    top = 0;
+    if (ed_top >= doc_lines)
+        ed_top = doc_lines - 1;
+    cur = doc_line[ed_top];
     want_col = 0;
     ed_changed_from = DOC_ALL;
     changed = start_changed;
@@ -277,7 +283,7 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
                     i = line;
                 cur = pos_at(line - i, want_col);
                 if (key == K_PGUP) {
-                    top = top > UI_ROWS - 1 ? top - (UI_ROWS - 1) : 0;
+                    ed_top = ed_top > UI_ROWS - 1 ? ed_top - (UI_ROWS - 1) : 0;
                     d_full = 1;
                 }
             }
@@ -293,9 +299,9 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
                     i = doc_lines - 1 - line;
                 cur = pos_at(line + i, want_col);
                 if (key == K_PGDN) {
-                    top += UI_ROWS - 1;
-                    if (top + UI_ROWS > doc_lines)
-                        top = doc_lines > UI_ROWS ? doc_lines - UI_ROWS : 0;
+                    ed_top += UI_ROWS - 1;
+                    if (ed_top + UI_ROWS > doc_lines)
+                        ed_top = doc_lines > UI_ROWS ? doc_lines - UI_ROWS : 0;
                     d_full = 1;
                 }
             }
@@ -304,18 +310,26 @@ uint8_t editor(const char *title, uint8_t (*save)(void), uint8_t start_changed)
                 ;                                  /* keys typed after K_SAVE are dropped */
             message("Saving...");
             if (save())
-                return 1;
+                return ED_SAVED;
+            changed = 1;                           /* the server may have only part of the text */
             shown = 1;                             /* save() said why on the status row */
+            continue;
+        } else if (command && (key == K_PUB || key == K_KILL)) {
+            while (refresh() >= 0)
+                ;
+            if (command(key))
+                return ED_GONE;
+            shown = 1;
             continue;
         } else if (key == K_BACK) {
             if (!changed)
-                return 0;
+                return ED_LEFT;
             while (refresh() >= 0)
                 ;
             message("Leave without saving? Y/N");
             key = con_getkey();
             if (key == 'y' || key == 'Y')
-                return 0;
+                return ED_DISCARDED;
             message("");
             continue;
         } else if (key == K_HELP) {

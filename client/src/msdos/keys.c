@@ -11,7 +11,7 @@ int key_translate(uint16_t bios_ax)
         switch (ah) {
         case 0x48: case 0x50: case 0x4B: case 0x4D:
         case 0x49: case 0x51: case 0x47: case 0x4F:
-        case 0x53: case 0x3B: case 0x3C:
+        case 0x53: case 0x3B: case 0x3C: case 0x3D: case 0x3E:
             return 0x100 | ah;
         }
         return -1;

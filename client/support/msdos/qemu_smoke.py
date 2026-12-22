@@ -262,7 +262,7 @@ def check_row(q, text, timeout=60):
 
 def menu(q, key):
     """Chooses a main menu item once the menu is reading keys (its key help is drawn)."""
-    check(q, "1-8 / Q")
+    check(q, "1-5 / Q")
     q.type(key)
 
 
@@ -279,7 +279,7 @@ def fujinet_stopped(q, fn, limit=STOPPED_LIMIT):
     answering within limit seconds, Ctrl+Break while it waits must not end the program, and Esc must
     still lead back to the menu. Starts it again."""
     print("network status with the FujiNet stopped")
-    menu(q, "7")
+    menu(q, "4")
     check(q, "T: test the server")
     fn.stop()
     start = time.time()
@@ -406,12 +406,12 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     q.key("ctrl-c")
     q.key("ctrl-pause")
     time.sleep(2)
-    check(q, "1-8 / Q")
+    check(q, "1-5 / Q")
     check(q, "MAIN MENU")
     assert PROMPT not in q.screen(), q.screen()
 
     print("configuration")
-    menu(q, "8")
+    menu(q, "5")
     check(q, "CONFIGURATION")
     q.key("ret")
     check(q, "Ctrl+Y: clear")
@@ -424,11 +424,11 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     check(q, "Up/Down: choose")
     q.key("esc")
     check(q, "MAIN MENU")
-    menu(q, "1")
+    menu(q, "2")
     check(q, "Could not load posts: check the API key")
     q.key("spc")
     check(q, "MAIN MENU")
-    menu(q, "8")
+    menu(q, "5")
     check(q, "CONFIGURATION")
     q.key("down")
     q.key("ret")
@@ -442,7 +442,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     check(q, base)
 
     print("post list")
-    menu(q, "1")
+    menu(q, "2")
     check(q, "2 posts")
     check(q, "* Hello from an MS-DOS PC")
     check(q, "  A draft")
@@ -467,7 +467,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     q.key("esc")
 
     print("new post")
-    menu(q, "2")
+    menu(q, "1")
     check(q, "NEW POST")
     check(q, "Enter: next")
     q.type("From DOS\n")
@@ -523,11 +523,23 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
             time.sleep(0.3)
         raise AssertionError("the selected post is not %r; screen was:\n%s" % (text, q.screen()))
 
-    print("edit post")
-    menu(q, "3")
-    check(q, "Enter: edit")
+    def heading(state):
+        """The row above the text of an open post ends in its state"""
+        end = time.time() + 30
+        while not inner(q.rows()[3]).rstrip().endswith(state):
+            assert time.time() < end, "not %s; screen was:\n%s" % (state, q.screen())
+            time.sleep(0.3)
+        print("  ok: shown as", state)
+
+    print("edit posts: the title and text, from reading the post")
+    menu(q, "2")
+    check(q, "Enter: read")
     selected_row("From DOS")                          # the newest post is first
     q.key("ret")
+    check(q, "VIEW POST")
+    check(q, "Lines 1-")
+    heading("Draft")
+    q.type("t")
     check(q, "EDIT POST")
     check(q, "Esc: cancel")                           # the form, once the post has loaded
     q.type(" (edited)\n")                             # added to the end of the title
@@ -538,24 +550,54 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     q.key("f2")
     check(q, "Saved. Press any key", 120)
     q.key("spc")
+    check(q, "VIEW POST")                             # back to reading
     check(q, "From DOS (edited)")
+    check(q, "Edited. # From DOS")
     post = server_post("From DOS (edited)")
     assert post, "the edited title is not on the server"
     got = urllib.request.urlopen(base + "/api/posts/%s/body" % post["id"]).read().decode()
     assert got == "Edited. " + expected, got
     print("  ok: the server has the edited title and text")
 
-    print("publish")
-    check(q, "Enter: edit")
-    selected_row("From DOS (edited)")
+    print("publish while reading and while editing")
     q.type("p")
     check(q, "Published.")
-    selected_row("* From DOS (edited)")
+    heading("Published")
     assert server_post("From DOS (edited)")["published"], "not published on the server"
-    print("  ok: published on the server")
+    q.type("e")
+    check(q, "F3: (un)publish")
+    q.type("Dropped ")
+    check(q, "Dropped Edited.")
+    q.key("f3")
+    check(q, "Now a draft.")
+    heading("Draft")
+    assert not server_post("From DOS (edited)")["published"], "still published on the server"
+    check(q, "Dropped Edited.")                       # the text being edited is kept
+    q.key("esc")
+    check(q, "Leave without saving? Y/N")
+    q.type("y")
+    check(q, "VIEW POST")
+    check(q, "Lines 1-")
+    assert "Dropped" not in q.screen(), q.screen()
+    got = urllib.request.urlopen(base + "/api/posts/%s/body" % post["id"]).read().decode()
+    assert got == "Edited. " + expected, got
+    print("  ok: unsaved changes dropped, here and on the server")
 
-    print("delete")
+    print("delete while reading (no) and while editing (yes)")
     q.type("d")
+    check(q, "Y/N")
+    q.type("n")
+    check(q, "Lines 1-")
+    q.key("esc")
+    check(q, "3 posts")
+    q.type("e")                                       # straight to editing from the list
+    check(q, "F4: delete post")
+    q.key("f4")
+    check(q, "Y/N")
+    q.type("n")
+    q.key("home")
+    check(q, "/8192")                                 # still editing: the position is back
+    q.key("f4")
     check(q, "Y/N")
     q.type("y")
     check(q, "2 posts")
@@ -563,8 +605,25 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     print("  ok: gone from the server")
     q.key("esc")
 
+    print("publish and delete from the list")
+    menu(q, "2")
+    check(q, "P: publish/unpublish")
+    selected_row("A draft")
+    q.type("p")
+    check(q, "Published.")
+    selected_row("* A draft")
+    assert server_post("A draft")["published"], "not published on the server"
+    q.type("p")
+    check(q, "Now a draft.")
+    q.type("d")
+    check(q, "Y/N")
+    q.type("n")
+    q.key("esc")
+    check(q, "MAIN MENU")
+    assert server_post("A draft"), "deleted after a no"
+
     print("stats")
-    menu(q, "6")
+    menu(q, "3")
     check(q, "Posts: 2   Categories: 1")
     check(q, "retro")
     check(q, "Posts in")
@@ -572,7 +631,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     check(q, "MAIN MENU")
 
     print("network status")
-    menu(q, "7")
+    menu(q, "4")
     check(q, "T: test the server")                    # the footer, drawn last
     q.type("t")
     check(q, "accepted")
@@ -591,7 +650,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     dos(q, "FUJIBLF5", None)
     check(q, "MAIN MENU")
     check(q, base)
-    menu(q, "1")
+    menu(q, "2")
     check(q, "* Hello from an MS-DOS PC")
     q.key("esc")
     fujinet_stopped(q, fn)
@@ -608,7 +667,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     dos(q, "FUJIBLOG", None)
     check(q, "MAIN MENU")
     check(q, base)                                    # the settings saved through FUJINET.SYS
-    menu(q, "1")
+    menu(q, "2")
     check(q, "2 posts")
     check(q, "* Hello from an MS-DOS PC")
     q.key("esc")
@@ -623,9 +682,9 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     start = time.time()
     dos(q, "FUJIBLOG", None)
     try:
-        q.wait_for("1-8 / Q", NO_FUJINET_START_LIMIT)
+        q.wait_for("1-5 / Q", NO_FUJINET_START_LIMIT)
     except AssertionError:
-        q.wait_for("1-8 / Q", 300)
+        q.wait_for("1-5 / Q", 300)
         raise AssertionError("main menu after %.0f s, not within %d s" % (time.time() - start, NO_FUJINET_START_LIMIT))
     print("  ok: main menu in %.1f s" % (time.time() - start))
     check(q, "fujiblogger.example.com")              # the default URL: nothing read

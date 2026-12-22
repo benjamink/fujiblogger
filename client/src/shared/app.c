@@ -1,4 +1,4 @@
-/* app.c -- FujiBlogger: main menu, posts (list, read, write, edit, publish, delete), stats, network
+/* app.c -- FujiBlogger: main menu, posts (list, read and edit, write, publish, delete), stats, network
  * status, configuration. The same on every machine; platform.h supplies the screen and keys.
  * Talks to the FujiBlogger server through a FujiNet (net.h: fujinet-nio or FujiNet's RS-232 firmware);
  * JSON fields are picked out by the FujiNet (JSON Pointer queries), as the Apple II client does. */
@@ -33,6 +33,7 @@ static char post_title[TITLE_MAX + 1];
 static char post_cat[CAT_MAX + 1];
 static char post_id[ID_LEN + 1];
 static uint8_t post_new;
+static uint8_t cur_post;             /* the open post's place in the list, unless post_new */
 static uint8_t sending;              /* a save stopped part way: the server has the first `sent` bytes */
 static uint16_t sent;
 static uint16_t seq;                 /* the next /append sequence number */
@@ -156,7 +157,7 @@ static const char *post_row(uint16_t i, void *ctx)
     return line;
 }
 
-/* ---- post viewer ---- */
+/* ---- reading posts ---- */
 
 #define CONT(c) (((c) & 0xC0) == 0x80)
 
@@ -204,20 +205,14 @@ static uint8_t fetch_body(const char *id)
     return 1;
 }
 
-static void view_draw(uint16_t top)
+static void view_status(uint16_t top)
 {
-    uint8_t r;
     char *p;
     uint16_t last;
 
-    for (r = 0; r < UI_ROWS; r++) {
-        if (top + r < doc_lines)
-            doc_text(top + r, line);
-        else {
-            memset(line, ' ', DOC_WIDTH);
-            line[DOC_WIDTH] = 0;
-        }
-        ui_text(UI_TOP + r, 1, line);
+    if (doc_len == 0) {
+        ui_status("This post has no text.");
+        return;
     }
     last = top + UI_ROWS;
     if (last > doc_lines)
@@ -235,47 +230,34 @@ static void view_draw(uint16_t top)
     ui_status(line);
 }
 
-/* Shows post i of the list (title from the list, Markdown from the server) until K_BACK. */
-static void view_post(uint8_t i)
+static void view_draw(uint16_t top)
 {
-    uint16_t top = 0, max_top;
-    int key;
+    uint8_t r;
 
-    ui_frame("VIEW POST", KN_BACK ": Back");
-    ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, titles[i]);
-    ui_status("Loading the post...");
-    if (!fetch_body(ids[i])) {
-        con_getkey();
-        return;
-    }
-    if (doc_len == 0) {
-        ui_status("This post has no text.");
-        con_getkey();
-        return;
-    }
-    doc_wrap_all();
-    if (doc_lines > 1 && doc_line[doc_lines - 1] == doc_len)
-        doc_lines--;                               /* the empty line after a final newline */
-    max_top = doc_lines > UI_ROWS ? doc_lines - UI_ROWS : 0;
-    ui_footer("Up/Down: scroll   " KN_PAGE ": page   " KN_BACK ": back");
-    for (;;) {
-        view_draw(top);
-        for (;;) {
-            key = con_getkey();
-            if (key == K_BACK || key == 'q' || key == 'Q')
-                return;
-            if (key == K_DOWN && top < max_top) { top++; break; }
-            if (key == K_UP && top > 0) { top--; break; }
-            if (key == K_PGDN && top < max_top) {
-                top = top + UI_ROWS - 1 < max_top ? top + UI_ROWS - 1 : max_top;
-                break;
-            }
-            if (key == K_PGUP && top > 0) {
-                top = top > UI_ROWS - 1 ? top - (UI_ROWS - 1) : 0;
-                break;
-            }
+    for (r = 0; r < UI_ROWS; r++) {
+        if (top + r < doc_lines)
+            doc_text(top + r, line);
+        else {
+            memset(line, ' ', DOC_WIDTH);
+            line[DOC_WIDTH] = 0;
         }
+        ui_text(UI_TOP + r, 1, line);
     }
+    view_status(top);
+}
+
+/* The open post's title with its state at the right, for the row above the text */
+static const char *heading(const char *title)
+{
+    static char text[DOC_WIDTH + 1];
+    uint8_t n = strlen(title);
+
+    if (n > DOC_WIDTH - 12)
+        n = DOC_WIDTH - 12;
+    memset(text, ' ', DOC_WIDTH);
+    memcpy(text, title, n);
+    strcpy(text + DOC_WIDTH - 9, published[cur_post] ? "Published" : "    Draft");
+    return text;
 }
 
 /* ---- writing posts ---- */
@@ -350,89 +332,6 @@ static uint8_t save_post(void)
     return 1;
 }
 
-/* Title and category, then the editor. Returns 1 when the post was saved. */
-static uint8_t write_post(const char *heading)
-{
-    static char was[TITLE_MAX + CAT_MAX + 2];
-    uint8_t changed;
-
-    strcpy(was, post_title);
-    strcat(was, "\n");
-    strcat(was, post_cat);
-    ui_frame(heading, KN_BACK ": Back");
-    con_put(UI_TOP, 2, "Title:");
-    ui_put_clip(UI_TOP, 13, 66, post_title);
-    con_put(UI_TOP + 2, 2, "Category:");
-    ui_put_clip(UI_TOP + 2, 13, 40, post_cat);
-    ui_footer(KN_OK ": next   " KN_BACK ": cancel   " KN_FIELD_BS ": delete   " KN_CLEARFIELD ": clear");
-    for (;;) {
-        if (!field_edit(post_title, TITLE_MAX, UI_TOP, 13, 66))
-            return 0;
-        if (post_title[0])
-            break;
-        ui_status("A post needs a title.");
-    }
-    ui_status("");
-    if (!field_edit(post_cat, CAT_MAX, UI_TOP + 2, 13, 40))
-        return 0;
-    strcpy(json, post_title);                      /* did the title or category change? */
-    strcat(json, "\n");
-    strcat(json, post_cat);
-    changed = strcmp(json, was) != 0;
-    sending = 0;
-    return editor(post_title, save_post, changed);
-}
-
-static void new_post(void)
-{
-    post_title[0] = 0;
-    post_cat[0] = 0;
-    post_id[0] = 0;
-    post_new = 1;
-    doc_len = 0;
-    write_post("NEW POST");
-}
-
-/* Edits post i of the list; returns 1 when it was saved */
-static uint8_t edit_post(uint8_t i)
-{
-    ui_frame("EDIT POST", KN_BACK ": Back");
-    ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, titles[i]);
-    ui_status("Loading the post...");
-    strcpy(line, "/api/posts/");
-    strcat(line, ids[i]);
-    strcat(line, "/markdown");
-    if (!get(line, 0, "Could not load the post")) {
-        con_getkey();
-        return 0;
-    }
-    query("/title");
-    if (strlen(val) > TITLE_MAX) {
-        net_close();
-        ui_status_wait("Its title is too long to edit here. Press any key.");
-        return 0;
-    }
-    strcpy(post_title, val);
-    query("/category");
-    net_close();
-    if (strlen(val) > CAT_MAX) {
-        ui_status_wait("Its category is too long to edit here. Press any key.");
-        return 0;
-    }
-    strcpy(post_cat, val);
-    if (!fetch_body(ids[i])) {
-        con_getkey();
-        return 0;
-    }
-    if (body_truncated) {
-        ui_status_wait("It is over 8K: it can be read here, not edited. Press any key.");
-        return 0;
-    }
-    strcpy(post_id, ids[i]);
-    post_new = 0;
-    return write_post("EDIT POST");
-}
-
 /* Publishes or unpublishes post i of the list */
 static void toggle_publish(uint8_t i)
 {
@@ -448,8 +347,8 @@ static void toggle_publish(uint8_t i)
     ui_status(published[i] ? "Published." : "Now a draft.");
 }
 
-/* Deletes post i of the list, once confirmed; returns 1 when it was deleted */
-static uint8_t delete_post(uint8_t i)
+/* Asks before deleting post i of the list; the status row is empty after a no */
+static uint8_t confirm_delete(uint8_t i)
 {
     int key;
     strcpy(line, "Delete \"");
@@ -457,10 +356,15 @@ static uint8_t delete_post(uint8_t i)
     strcat(line, "\"? Y/N");
     ui_status(line);
     key = con_getkey();
-    if (key != 'y' && key != 'Y') {
-        ui_status("");
-        return 0;
-    }
+    if (key == 'y' || key == 'Y')
+        return 1;
+    ui_status("");
+    return 0;
+}
+
+/* Deletes post i of the list; returns 1 when it was deleted */
+static uint8_t delete_post(uint8_t i)
+{
     strcpy(line, "/api/posts/");
     strcat(line, ids[i]);
     strcat(line, "/delete");
@@ -471,16 +375,203 @@ static uint8_t delete_post(uint8_t i)
     return 1;
 }
 
+/* The editor's K_PUB and K_KILL on the open post */
+static uint8_t post_command(int key)
+{
+    if (key == K_PUB) {
+        toggle_publish(cur_post);
+        ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, heading(post_title));
+        return 0;
+    }
+    if (!confirm_delete(cur_post))
+        return 0;
+    return delete_post(cur_post);
+}
+
+/* The editor on the post in post_title, post_cat and doc; returns how it ended (editor.h) */
+static uint8_t write_text(uint8_t changed)
+{
+    sending = 0;
+    if (post_new)
+        return editor(post_title, save_post, 0, changed);
+    return editor(heading(post_title), save_post, post_command, changed);
+}
+
+/* Do the title and category differ from `was` ("<title>\n<category>")? */
+static uint8_t fields_changed(const char *was)
+{
+    strcpy(json, post_title);
+    strcat(json, "\n");
+    strcat(json, post_cat);
+    return strcmp(json, was) != 0;
+}
+
+/* Title and category, then the editor. Returns how it ended (editor.h). */
+static uint8_t write_post(const char *title)
+{
+    static char was[TITLE_MAX + CAT_MAX + 2];
+
+    strcpy(was, post_title);
+    strcat(was, "\n");
+    strcat(was, post_cat);
+    ui_frame(title, KN_BACK ": Back");
+    con_put(UI_TOP, 2, "Title:");
+    ui_put_clip(UI_TOP, 13, 66, post_title);
+    con_put(UI_TOP + 2, 2, "Category:");
+    ui_put_clip(UI_TOP + 2, 13, 40, post_cat);
+    ui_footer(KN_OK ": next   " KN_BACK ": cancel   " KN_FIELD_BS ": delete   " KN_CLEARFIELD ": clear");
+    for (;;) {
+        if (!field_edit(post_title, TITLE_MAX, UI_TOP, 13, 66))
+            return fields_changed(was) ? ED_DISCARDED : ED_LEFT;
+        if (post_title[0])
+            break;
+        ui_status("A post needs a title.");
+    }
+    ui_status("");
+    if (!field_edit(post_cat, CAT_MAX, UI_TOP + 2, 13, 40))
+        return fields_changed(was) ? ED_DISCARDED : ED_LEFT;
+    return write_text(fields_changed(was));
+}
+
+static void new_post(void)
+{
+    post_title[0] = 0;
+    post_cat[0] = 0;
+    post_id[0] = 0;
+    post_new = 1;
+    doc_len = 0;
+    ed_top = 0;
+    write_post("NEW POST");
+}
+
+/* ---- the open post: reading and editing ---- */
+
+/* The rest of what saving the open post needs: its whole title and its category. Returns 0, with why on
+ * the status row, when it cannot be edited here. */
+static uint8_t load_fields(void)
+{
+    if (body_truncated) {
+        ui_status("It is over 8K: it can be read here, not edited.");
+        return 0;
+    }
+    ui_status("Loading...");
+    strcpy(line, "/api/posts/");
+    strcat(line, ids[cur_post]);
+    strcat(line, "/markdown");
+    if (!get(line, 0, "Could not load the post"))
+        return 0;
+    query("/title");
+    if (strlen(val) > TITLE_MAX) {
+        net_close();
+        ui_status("Its title is too long to edit here.");
+        return 0;
+    }
+    strcpy(post_title, val);
+    query("/category");
+    net_close();
+    if (strlen(val) > CAT_MAX) {
+        ui_status("Its category is too long to edit here.");
+        return 0;
+    }
+    strcpy(post_cat, val);
+    strcpy(post_id, ids[cur_post]);
+    post_new = 0;
+    return 1;
+}
+
+/* Opens post i of the list for reading, or for editing at once with key 'E': E and T switch to the editor
+ * (T by way of the title and category), leaving or saving there comes back to reading, P publishes or
+ * unpublishes, D deletes. Until K_BACK, or the post is deleted. Returns 1 when the list has to be loaded
+ * again. */
+static uint8_t open_post(uint8_t i, int key)
+{
+    uint16_t top = 0, max_top;
+    uint8_t loaded = 0, reload = 0, how;
+
+    cur_post = i;
+    for (;;) {                                     /* each time round starts reading */
+        ui_frame("VIEW POST", "Up/Down, " KN_PAGE ": scroll");
+        ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, heading(titles[i]));
+        if (!loaded) {
+            ui_status("Loading the post...");
+            if (!fetch_body(ids[i])) {
+                con_getkey();
+                return reload;
+            }
+            loaded = 1;
+        }
+        doc_wrap_all();
+        if (doc_lines > 1 && doc_line[doc_lines - 1] == doc_len)
+            doc_lines--;                           /* the empty line after a final newline */
+        max_top = doc_lines > UI_ROWS ? doc_lines - UI_ROWS : 0;
+        if (top > max_top)
+            top = max_top;
+        ui_footer("E: edit   T: title/category   P: (un)publish   D: delete   " KN_BACK ": back");
+        view_draw(top);
+        for (;;) {
+            if (!key)
+                key = con_getkey();
+            if (key >= 'a' && key <= 'z')
+                key -= 32;
+            if (key == K_BACK || key == 'Q')
+                return reload;
+            if (key == 'E' || key == 'T') {
+                if (load_fields()) {
+                    ed_top = top;
+                    if (key == 'T')
+                        how = write_post("EDIT POST");
+                    else
+                        how = write_text(0);
+                    key = 0;
+                    if (how == ED_GONE)
+                        return 1;
+                    if (how == ED_SAVED) {
+                        strcpy(titles[i], post_title);
+                        reload = 1;
+                    }
+                    if (how == ED_DISCARDED) {     /* back to what the server has, which a save that */
+                        loaded = 0;                /* stopped part way may have changed */
+                        reload = 1;
+                    }
+                    top = ed_top;
+                    break;
+                }
+            } else if (key == 'P' || key == K_PUB) {
+                toggle_publish(i);
+                ui_put_clip(UI_TOP - 1, 1, DOC_WIDTH, heading(titles[i]));
+            } else if (key == 'D' || key == K_KILL) {
+                if (!confirm_delete(i))
+                    view_status(top);
+                else if (delete_post(i))
+                    return 1;
+            } else if (key == K_DOWN && top < max_top) {
+                top++;
+                view_draw(top);
+            } else if (key == K_UP && top > 0) {
+                top--;
+                view_draw(top);
+            } else if (key == K_PGDN && top < max_top) {
+                top = top + UI_ROWS - 1 < max_top ? top + UI_ROWS - 1 : max_top;
+                view_draw(top);
+            } else if (key == K_PGUP && top > 0) {
+                top = top > UI_ROWS - 1 ? top - (UI_ROWS - 1) : 0;
+                view_draw(top);
+            }
+            key = 0;
+        }
+    }
+}
+
 /* ---- the post list ---- */
 
-static void list_draw_all(list_t *l, const char *footer)
+static void list_draw_all(list_t *l)
 {
     char *p;
     ui_frame("POSTS", KN_BACK ": Back");
     p = ui_dec(line, post_count);
     strcpy(p, post_count == 1 ? " post   (* = published)" : " posts   (* = published)");
     con_put(UI_TOP - 1, 1, line);
-    ui_footer(footer);
+    ui_footer(KN_OK ": read   E: edit   P: publish/unpublish   D: delete   " KN_BACK ": back");
     if (post_count == 0) {
         ui_status("No posts yet.");
         return;
@@ -489,24 +580,13 @@ static void list_draw_all(list_t *l, const char *footer)
     list_draw(l);
 }
 
-/* The posts; K_OK does `action` (R read, E edit, P publish, D delete), the letters do the others */
-static void list_posts(char action)
+/* Edit Posts: the posts; K_OK (or R) reads one, E edits, P publishes or unpublishes, D deletes */
+static void list_posts(void)
 {
-    static const char *const footers[] = {
-        KN_OK ": read   E: edit   P: publish/unpublish   D: delete   " KN_BACK ": back",
-        KN_OK ": edit   R: read   P: publish/unpublish   D: delete   " KN_BACK ": back",
-        KN_OK ": publish/unpublish   R: read   E: edit   D: delete   " KN_BACK ": back",
-        KN_OK ": delete   R: read   E: edit   P: publish/unpublish   " KN_BACK ": back"
-    };
-    const char *footer;
     list_t l;
     int key;
     uint8_t reload = 1;
 
-    footer = footers[0];
-    if (action == 'E') footer = footers[1];
-    if (action == 'P') footer = footers[2];
-    if (action == 'D') footer = footers[3];
     l.row = UI_TOP; l.col = 1; l.width = 77; l.height = UI_ROWS - 1;
     l.sel = 0; l.top = 0;
     l.item = post_row; l.ctx = 0; l.inactive = 0;
@@ -525,7 +605,7 @@ static void list_posts(char action)
                 l.top = l.sel;
             reload = 0;
         }
-        list_draw_all(&l, footer);
+        list_draw_all(&l);
         for (;;) {
             key = con_getkey();
             if (key == K_BACK || key == 'q' || key == 'Q')
@@ -533,15 +613,11 @@ static void list_posts(char action)
             if (!post_count)
                 continue;
             if (key == K_OK)
-                key = action;
+                key = 'R';
             if (key >= 'a' && key <= 'z')
                 key -= 32;
-            if (key == 'R') {
-                view_post((uint8_t) l.sel);
-                break;
-            }
-            if (key == 'E') {
-                reload = edit_post((uint8_t) l.sel);
+            if (key == 'R' || key == 'E') {
+                reload = open_post((uint8_t) l.sel, key == 'E' ? key : 0);
                 break;
             }
             if (key == 'P') {
@@ -550,9 +626,10 @@ static void list_posts(char action)
                 continue;
             }
             if (key == 'D') {
-                reload = delete_post((uint8_t) l.sel);
-                if (reload)
+                if (confirm_delete((uint8_t) l.sel) && delete_post((uint8_t) l.sel)) {
+                    reload = 1;
                     break;
+                }
                 continue;
             }
             list_key_draw(&l, key);
@@ -741,10 +818,9 @@ static void configuration(void)
 /* ---- main menu ---- */
 
 static const char *const menu_labels[] = {
-    "1. List Posts", "2. New Post", "3. Edit Post", "4. Toggle Publish",
-    "5. Delete Post", "6. Stats", "7. Network Status", "8. Configuration", "Q. Quit"
+    "1. New Post", "2. Edit Posts", "3. Stats", "4. Network Status", "5. Configuration", "Q. Quit"
 };
-#define MENU_N 9
+#define MENU_N 6
 
 static const char *menu_row(uint16_t i, void *ctx)
 {
@@ -752,7 +828,7 @@ static const char *menu_row(uint16_t i, void *ctx)
     return menu_labels[i];
 }
 
-/* Returns the chosen item's key ('1'..'8', 'Q'). */
+/* Returns the chosen item's key ('1'..'5', 'Q'). */
 static char main_menu(uint8_t *last)
 {
     list_t l;
@@ -764,7 +840,7 @@ static char main_menu(uint8_t *last)
     list_draw(&l);
     con_put(UI_TOP + UI_ROWS - 2, 1, "Server:");
     ui_put_clip(UI_TOP + UI_ROWS - 2, 9, 70, server_url);
-    ui_footer("Up/Down + " KN_OK ", or 1-8 / Q");
+    ui_footer("Up/Down + " KN_OK ", or 1-5 / Q");
     for (;;) {
         key = con_getkey();
         if (key == K_OK) {
@@ -773,7 +849,7 @@ static char main_menu(uint8_t *last)
         }
         if (key == K_BACK || key == 'q' || key == 'Q')
             return 'Q';
-        if (key >= '1' && key <= '8') {
+        if (key >= '1' && key <= '5') {
             *last = key - '1';
             return key;
         }
@@ -792,14 +868,11 @@ int app_run(void)
 
     for (;;) {
         switch (main_menu(&last)) {
-        case '1': list_posts('R');  break;
-        case '2': new_post();       break;
-        case '3': list_posts('E');  break;
-        case '4': list_posts('P');  break;
-        case '5': list_posts('D');  break;
-        case '6': stats();          break;
-        case '7': network_status(); break;
-        case '8': configuration();  break;
+        case '1': new_post();       break;
+        case '2': list_posts();     break;
+        case '3': stats();          break;
+        case '4': network_status(); break;
+        case '5': configuration();  break;
         case 'Q': con_clear(); return 0;
         }
     }

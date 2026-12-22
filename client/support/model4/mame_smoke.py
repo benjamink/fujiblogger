@@ -138,7 +138,7 @@ def check_row(mame, text, timeout=60):
 
 def menu(mame, key):
     """Chooses a main menu item once the menu is reading keys (its last line is drawn)."""
-    check(mame, "1-8 / Q")
+    check(mame, "1-5 / Q")
     mame.type(key)
 
 
@@ -189,7 +189,7 @@ def main():
         check(mame, "fujiblogger.example.com")             # nothing saved yet: the default URL
 
         print("configuration")
-        menu(mame, "8")
+        menu(mame, "5")
         check(mame, "CONFIGURATION")
         mame.type("\n")
         time.sleep(1)
@@ -203,11 +203,11 @@ def main():
         print("no API key yet: the server refuses the post list")
         mame.press("Break")
         check(mame, "MAIN MENU")
-        menu(mame, "1")
+        menu(mame, "2")
         check(mame, "Could not load posts: check the API key")
         mame.type(" ")
         check(mame, "MAIN MENU")
-        menu(mame, "8")
+        menu(mame, "5")
         check(mame, "CONFIGURATION")
         mame.press("Down")
         time.sleep(1)
@@ -222,7 +222,7 @@ def main():
         check(mame, base)
 
         print("post list")
-        menu(mame, "1")
+        menu(mame, "2")
         check(mame, "2 posts")
         check(mame, "* Hello from a Model 4P")
         check(mame, "  A draft")
@@ -248,7 +248,7 @@ def main():
         mame.press("Break")
 
         print("new post")
-        menu(mame, "2")
+        menu(mame, "1")
         check(mame, "NEW POST")
         mame.type("From the 4P\n")
         time.sleep(1)
@@ -310,11 +310,23 @@ def main():
                 time.sleep(0.5)
             raise AssertionError("the selected post is not %r; screen was:\n%s" % (text, mame.screen()))
 
-        print("edit post")
-        menu(mame, "3")
-        check(mame, "ENTER: edit")
+        def heading(state):
+            """The row above the text of an open post ends in its state"""
+            end = time.time() + 30
+            while not mame.screen().splitlines()[2].rstrip().endswith(state):
+                assert time.time() < end, "not %s; screen was:\n%s" % (state, mame.screen())
+                time.sleep(0.5)
+            print("  ok: shown as", state)
+
+        print("edit posts: the title and text, from reading the post")
+        menu(mame, "2")
+        check(mame, "ENTER: read")
         selected_row("From the 4P")                        # the newest post is first
         mame.type("\n")
+        check(mame, "VIEW POST")
+        check(mame, "Lines 1-")
+        heading("Draft")
+        mame.type("t")
         check(mame, "EDIT POST")
         check(mame, "BREAK: cancel")                       # the form, once the post has loaded
         type_slowly(mame, " (edited)\n")                  # added to the end of the title
@@ -326,24 +338,41 @@ def main():
         mame.press("F1")
         check(mame, "Saved. Press any key", 120)
         mame.type(" ")
+        check(mame, "VIEW POST")                           # back to reading
         check(mame, "From the 4P (edited)")
+        check(mame, "Edited. # From the 4P")
         post = server_post("From the 4P (edited)")
         assert post, "the edited title is not on the server"
         got = urllib.request.urlopen(base + "/api/posts/%s/body" % post["id"]).read().decode()
         assert got == "Edited. " + expected, got
         print("  ok: the server has the edited title and text")
 
-        print("publish")
-        check(mame, "ENTER: edit")
-        selected_row("From the 4P (edited)")
+        print("publish while reading and while editing")
+        check(mame, "Lines 1-")
         mame.type("p")
         check(mame, "Published.")
-        selected_row("* From the 4P (edited)")
+        heading("Published")
         assert server_post("From the 4P (edited)")["published"], "not published on the server"
-        print("  ok: published on the server")
+        mame.type("e")
+        check(mame, "F2: (un)publish")
+        type_slowly(mame, "Dropped ")
+        check(mame, "Dropped Edited.")
+        mame.press("F2")
+        check(mame, "Now a draft.")
+        heading("Draft")
+        assert not server_post("From the 4P (edited)")["published"], "still published on the server"
+        mame.press("Break")
+        check(mame, "Leave without saving? Y/N")
+        mame.type("y")
+        check(mame, "VIEW POST")
+        check(mame, "Lines 1-")
+        assert "Dropped" not in mame.screen(), mame.screen()
+        print("  ok: unsaved changes dropped")
 
-        print("delete")
-        mame.type("d")
+        print("delete while editing")
+        mame.type("e")
+        check(mame, "CTL+R: delete post")
+        mame.press("CTL+R")
         check(mame, "Y/N")
         mame.type("y")
         check(mame, "2 posts")
@@ -352,7 +381,7 @@ def main():
         mame.press("Break")
 
         print("stats")
-        menu(mame, "6")
+        menu(mame, "3")
         check(mame, "Posts: 2   Categories: 1")
         check(mame, "retro")
         check(mame, "Posts in")
@@ -360,7 +389,7 @@ def main():
         check(mame, "MAIN MENU")
 
         print("network status")
-        menu(mame, "7")
+        menu(mame, "4")
         check(mame, "T: test the server")                  # the footer, drawn last
         mame.type("t")
         check(mame, "accepted")
@@ -377,7 +406,7 @@ def main():
         mame.type("FUJIBLOG\n")
         check(mame, "MAIN MENU")
         check(mame, base)
-        menu(mame, "1")
+        menu(mame, "2")
         check(mame, "* Hello from a Model 4P")
         print("SMOKE OK")
         return 0

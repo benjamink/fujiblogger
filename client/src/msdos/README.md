@@ -26,7 +26,7 @@ Switches:
 | `/S` | no snow on an IBM CGA (slower drawing) |
 | `/COM2` | the FujiNet is on COM2 (FUJIBLOG.EXE only) |
 
-Set the server URL and the API key under 8. Configuration. They are kept on the FujiNet, in the same appkeys
+Set the server URL and the API key under 5. Configuration. They are kept on the FujiNet, in the same appkeys
 as the other clients (creator BEE5h, app 1, key 0 the URL, key 1 the API key).
 
 ## Serial port
@@ -47,8 +47,14 @@ second one. FUJIBLF5.EXE uses whatever `FUJINET.SYS` was set up with.
 | Home / End | start / end of the line |
 | Backspace / Del | delete before / under the cursor |
 | F2 or Ctrl+S | save |
+| F3 / F4 | while editing a post: publish or unpublish / delete it |
 | F1 | help (in the editor, these keys) |
 | Ctrl+Y | clear a text field |
+
+**2. Edit Posts** lists the posts, and Enter opens one for reading. With it open, **E** edits its text, **T**
+its title and category and then the text, **P** publishes or unpublishes it and **D** deletes it (after Y/N).
+**E**, **P** and **D** work in the list too.
+Saving or leaving the editor comes back to reading. Publishing does not save the text being edited.
 
 Digits pick a menu item directly, **Q** quits. Keys of 80h and up (Alt+numpad) are ignored, because the
 server expects UTF-8. Accented letters in posts show as CP437 where CP437 has them, and as `?` where not.
@@ -81,8 +87,8 @@ MS-DOS, the driver and the program, as `CHKDSK` reports them in the smoke test (
 
 | | MS-DOS 6.22 | MS-DOS 3.30a |
 |---|---|---|
-| FUJIBLF5.EXE + FUJINET.SYS | 162.8 KB | 149.0 KB |
-| FUJIBLOG.EXE | 118.0 KB | 103.9 KB |
+| FUJIBLF5.EXE + FUJINET.SYS | 163.4 KB | 149.6 KB |
+| FUJIBLOG.EXE | 118.6 KB | 104.5 KB |
 
 Each EXE needs about 50 KB to run (a 25 KB image and its `minalloc`).
 

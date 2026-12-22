@@ -26,6 +26,8 @@
 #define KN_OK         "Enter"
 #define KN_SAVE       "F2"
 #define KN_HELP       "F1"
+#define KN_PUB        "F3"
+#define KN_KILL       "F4"
 #define KN_PAGE       "PgUp/PgDn"
 #define KN_BS         "Backspace"       /* the editor's K_BS */
 #define KN_DEL        "Del"             /* the editor's K_DEL */

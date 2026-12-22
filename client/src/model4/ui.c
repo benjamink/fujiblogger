@@ -97,6 +97,8 @@ const char *const ui_editor_help[] = {
     "ENTER              new line",
     "F1                 save the post",
     "BREAK              leave (asks first if the text changed)",
+    "F2                 publish or unpublish the post, as last saved (Edit Posts)",
+    "CTL+R              delete the post (Edit Posts; asks first)",
     "",
     "Markdown: # heading, *italic*, **bold**, - list item, a blank line between paragraphs.",
     "",

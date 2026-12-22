@@ -120,6 +120,8 @@ const char *const ui_editor_help[] = {
     "Enter              new line",
     "F2 or Ctrl+S       save the post",
     "Esc                leave (asks first if the text changed)",
+    "F3                 publish or unpublish the post, as last saved (Edit Posts)",
+    "F4                 delete the post (Edit Posts; asks first)",
     "F1                 these keys",
     "",
     "Markdown: # heading, *italic*, **bold**, - list item,",

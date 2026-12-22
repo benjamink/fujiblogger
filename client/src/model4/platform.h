@@ -30,12 +30,16 @@
 #define K_DEL   0x04    /* CTL+D */
 #define K_SAVE  KEY_F1
 #define K_HELP  KEY_F3
+#define K_PUB   KEY_F2  /* publish or unpublish the open post */
+#define K_KILL  0x12    /* CTL+R: delete ("remove") the open post */
 
 /* Key names for key help, joined to other literals */
 #define KN_BACK       "BREAK"
 #define KN_OK         "ENTER"
 #define KN_SAVE       "F1"
 #define KN_HELP       "F3"
+#define KN_PUB        "F2"
+#define KN_KILL       "CTL+R"
 #define KN_PAGE       "SHIFT+Up/Down"
 #define KN_BS         "SHIFT+CLEAR"     /* the editor's K_BS */
 #define KN_DEL        "CTL+D"           /* the editor's K_DEL */

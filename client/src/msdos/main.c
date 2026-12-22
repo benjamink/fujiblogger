@@ -14,6 +14,7 @@
 #include "app.h"
 #include "net.h"
 #include "platform.h"
+#include "splash.h"
 
 #ifdef FB_F5
 #define USAGE "Usage: FUJIBLF5 [/M] [/C] [/S]\r\n"
@@ -110,6 +111,7 @@ int main(int argc, char **argv)
 
     atexit(video_done);
     video_init(force, snow);
+    splash();
     rc = app_run();
     video_done();
     return rc;

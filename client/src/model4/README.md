@@ -56,6 +56,10 @@ layout, logical keys (`K_BACK` is BREAK, `K_SAVE` F1, and so on) and their names
 keyboard poll and the character mapping (`plat.c`), and nio-config's console and widgets. `ui.c` draws
 the frame and holds the editor's help screen.
 
+The splash screen (the logo in 2x3 block graphics and the version, until a key is pressed or for about 3
+seconds) is `src/shared/splash.c` with `splash/`, drawn by `client/splash/gen_text.py`
+(`python3 splash/gen_text.py model4` previews it).
+
 ## Building
 
 From `client/`:
@@ -134,8 +138,12 @@ fields, close, and appkeys. `src/shared/nio_net.c` and `fujinet/net.c` implement
 
 LS-DOS loads programs at 3000h. The program, its data, bss and stack fit in 3000h-CFFFh in both builds;
 the fujinet-nio build puts nioclient at D000h-DFFFh. `support/model4/mkcmd.py` fails the build if less
-than 512 bytes of stack would remain below D000h, and prints what is free (about 2K at present: the
-8K post and its two 1.6K tables of line starts take much of the space).
+than 512 bytes of stack would remain below D000h, and prints what is free (about 370 bytes for fujinet-nio
+and 1.2K for FujiNet at present: the 8K post and its two 1.6K tables of line starts take much of the space).
+
+The splash screen is a small program of its own, linked at A000h and stored in FUJIBLOG/CMD as another
+segment. That is inside the main program's bss: `crt0.asm` calls it and then clears bss over it, so it takes
+none of the memory above. `mkcmd.py` checks that it lies inside bss.
 
 ## Testing in MAME
 

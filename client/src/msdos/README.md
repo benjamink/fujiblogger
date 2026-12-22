@@ -68,6 +68,12 @@ reverse and underline), mode 3 is colour. `/M` and `/C` override that. **On a mo
 are put back to 25 lines (the current mode set again, so a mono display stays mono) and restored on exit,
 and the mode is put back on exit.
 
+## Splash screen
+
+The program starts with the logo in CP437 half blocks and line characters, and the version, until a key is
+pressed or for 3 seconds. `src/shared/splash.c` shows it; `splash/gen_text.py` draws it into `splash_art.c`
+(`python3 splash/gen_text.py msdos` previews it).
+
 ## Network
 
 - With no FujiNet answering, an error appears after about 45 s with FUJIBLF5 (`FUJINET.SYS` waits its default
@@ -76,7 +82,7 @@ and the mode is put back on exit.
   55 s: msdos-serial times each 10 ms poll of that wait in 55 ms BIOS ticks, so `build.sh` builds the library
   with `-DFN_SESSION_READ_POLL_TIMEOUT=110` (two ticks a poll).
 - At start-up the settings are read from the FujiNet. When the first read gets no answer the second is not
-  tried, so with no FujiNet the main menu (Configuration, Quit) appears after one wait: about 8 s with FUJIBLOG,
+  tried, so with no FujiNet the main menu (Configuration, Quit) appears after one wait (and the splash screen): about 11 s with FUJIBLOG,
   about 45 s with FUJIBLF5 and the driver's defaults.
 - The FUJIBLF5 build sends 496-byte NIO packets (`FUJINET.SYS` carries at most 512 bytes). The HTTP protocol
   is the same on every machine: 480-character slices of a post's text, 512-byte `/append` chunks, `?key=`.
@@ -87,10 +93,10 @@ MS-DOS, the driver and the program, as `CHKDSK` reports them in the smoke test (
 
 | | MS-DOS 6.22 | MS-DOS 3.30a |
 |---|---|---|
-| FUJIBLF5.EXE + FUJINET.SYS | 163.4 KB | 149.6 KB |
-| FUJIBLOG.EXE | 118.6 KB | 104.5 KB |
+| FUJIBLF5.EXE + FUJINET.SYS | 164.3 KB | 150.5 KB |
+| FUJIBLOG.EXE | 119.5 KB | 105.4 KB |
 
-Each EXE needs about 50 KB to run (a 25 KB image and its `minalloc`).
+Each EXE needs about 50 KB to run (a 26 KB image and its `minalloc`).
 
 ## The code
 

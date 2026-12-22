@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""mkcmd.py <fujiblog.bin> <fujiblog.map> <nioclient.bin | -> <out.CMD>
+"""mkcmd.py <fujiblog.bin> <fujiblog.map> <splash.bin> <nioclient.bin | -> <out.CMD>
 
-Make FUJIBLOG/CMD, an LS-DOS load module, from the program linked at 3000h and, for
+Make FUJIBLOG/CMD, an LS-DOS load module, from the program linked at 3000h, the splash
+screen linked at A000h (inside bss: crt0 runs it before clearing that) and, for
 fujinet-nio, the FujiNet client assembled for D000h ("-" for none: the build
 for FujiNet's RS-232 firmware has fujinet-lib linked in instead). The
 program's file stops where bss starts (crt0 clears bss), and the memory it
@@ -11,6 +12,7 @@ both builds. Prints how much room is left.
 import sys
 
 PROG = 0x3000
+SPLASH = 0xA000      # as in src/model4/crt0.asm and build.sh
 CLIENT = 0xD000
 CLIENT_END = 0xE000  # FUJIDRV, when LS-DOS was booted from the FujiNet
 # The stack grows down from D000h into the top of bss with no guard. The
@@ -44,10 +46,11 @@ def lmf(segments, entry):
 
 
 def main():
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 6:
         sys.exit(__doc__)
-    bin_path, map_path, client_path, out_path = sys.argv[1:]
+    bin_path, map_path, splash_path, client_path, out_path = sys.argv[1:]
     prog = open(bin_path, "rb").read()
+    splash = open(splash_path, "rb").read()
     client = b"" if client_path == "-" else open(client_path, "rb").read()
     syms = symbols(map_path)
 
@@ -65,6 +68,9 @@ def main():
             sys.exit(f"mkcmd: section {sec} ({head:04X}-{end:04X}) lies after bss at {bss:04X}: "
                      f"add SECTION {sec} to src/model4/crt0.asm before the bss sections")
 
+    if not bss <= SPLASH <= SPLASH + len(splash) <= tail:
+        sys.exit(f"mkcmd: the splash screen ({SPLASH:04X}-{SPLASH + len(splash) - 1:04X}) is not inside "
+                 f"bss ({bss:04X}-{tail - 1:04X})")
     if tail > CLIENT - STACK_RESERVE:
         sys.exit(f"mkcmd: the program ends at {tail:04X}: less than {STACK_RESERVE} bytes "
                  f"of stack below {CLIENT:04X}")
@@ -73,7 +79,7 @@ def main():
 
     stored = prog[:bss - PROG]
     with open(out_path, "wb") as f:
-        f.write(lmf([(PROG, stored)] + ([(CLIENT, client)] if client else []), PROG))
+        f.write(lmf([(PROG, stored), (SPLASH, splash)] + ([(CLIENT, client)] if client else []), PROG))
 
     free = CLIENT - STACK_RESERVE - tail
     print(f"{out_path}: code+data {PROG:04X}-{bss - 1:04X}, bss to {tail - 1:04X}, "

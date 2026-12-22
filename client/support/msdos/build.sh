@@ -63,6 +63,9 @@ fetch() {
 
 mkdir -p "$CACHE" "$OBJ" "$OUT"
 
+# The version, from the Makefile, for shared/splash.c
+printf '#define VERSION "%s"\n' "$(sed -n 's/^VERSION = //p' Makefile)" > "$OBJ/version.h"
+
 if [ -z "${NIO_LIB:-}" ]; then
   NIO_LIB=$CACHE/fujinet-nio-lib
   fetch "$NIO_LIB" "$NIO_LIB_URL" "$NIO_LIB_REV"
@@ -90,7 +93,7 @@ nio_lib msdos-f5 nio-f5
 SERIAL_LIB=$OBJ/nio-serial-$BAUD/fujinet-nio-msdos-serial.lib
 F5_LIB=$OBJ/nio-f5/fujinet-nio-msdos-f5.lib
 
-CFLAGS="-0 -ms -bt=dos -os -zq -i=src/shared -i=src/msdos -i=$NIO_LIB/include"
+CFLAGS="-0 -ms -bt=dos -os -zq -i=src/shared -i=src/msdos -i=$OBJ -i=$NIO_LIB/include"
 
 # build <name> <dir> <library> [defines]: the program as $OUT/<name>.EXE
 build() {

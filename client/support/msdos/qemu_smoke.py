@@ -40,6 +40,7 @@ NIO = os.path.expanduser(os.environ.get("NIO_BIN", os.path.join(WS, "repos", "fu
                                                                 "fujibus-tcp-debug", "fujinet-nio")))
 QEMU = "qemu-system-i386"
 KEY = "dos-smoke-key"
+VERSION = re.search(r"^VERSION = (\S+)", open(os.path.join(CLIENT, "Makefile")).read(), re.M).group(1)
 PROMPT = "A:\\>"
 # Seconds for "FujiNet not answering": FUJINET.SYS waits its default 15 s three times (F5)
 STOPPED_LIMIT = 60
@@ -397,6 +398,9 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
 
     print("%s: first start (FUJIBLF5.EXE, FUJINET.SYS)" % label)
     dos(q, "FUJIBLF5", None)
+    check(q, "Press any key...")                      # the splash screen
+    assert "FujiBlogger V" + VERSION in q.screen() and "\u2584\u2588\u2588\u2588\u2584" in q.screen(), q.screen()
+    print("  ok: the logo and the version; no key pressed")
     check(q, "MAIN MENU")
     check(q, "fujiblogger.example.com")              # nothing saved yet: the default URL
     assert q.vram()[0] == 0xC9, q.screen()
@@ -648,6 +652,8 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     assert mode_after == mode_before, "video mode %02X before, %02X after" % (mode_before, mode_after)
     print("  ok: video mode %02Xh before and after" % mode_after)
     dos(q, "FUJIBLF5", None)
+    check(q, "Press any key...")
+    q.key("spc")                                      # a key ends the splash screen
     check(q, "MAIN MENU")
     check(q, base)
     menu(q, "2")

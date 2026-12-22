@@ -77,13 +77,16 @@ fetch() {
 
 mkdir -p "$CACHE" "$OBJ" "$OUT"
 
+# The version, from the Makefile, for shared/splash.c
+printf '#define VERSION "%s"\n' "$(sed -n 's/^VERSION = //p' Makefile)" > "$OBJ/version.h"
+
 if [ -z "${NIO_CONFIG:-}" ]; then
   NIO_CONFIG=$CACHE/nio-config
   fetch "$NIO_CONFIG" "$NIO_CONFIG_URL" "$NIO_CONFIG_REV"
 fi
 T80=$NIO_CONFIG/src/platform/trs80
 
-CFLAGS="+z80 -clib=classic -compiler=sccz80 -O3 -D__TRS80M4__ -Isrc/shared -Isrc/model4 -I$T80"
+CFLAGS="+z80 -clib=classic -compiler=sccz80 -O3 -D__TRS80M4__ -Isrc/shared -Isrc/model4 -I$OBJ -I$T80"
 OBJS=""
 LIBS=""
 
@@ -96,8 +99,18 @@ compile() {
   done
 }
 
-# src/shared/ but nio_net.c, which only the nio build links
-SHARED=$(ls src/shared/*.c | grep -v '/nio_net\.c$')
+# The splash screen: a program of its own at A000h, where the main program's bss goes
+# (src/model4/splash/entry.asm)
+compile src/shared/splash.c src/model4/splash/*.c src/model4/plat.c "$T80/trs80_console.c"
+cp src/model4/splash/entry.asm "$OBJ/splash_entry.asm"
+cp "$T80/trs80_console_asm.asm" "$OBJ/trs80_console_asm.asm"
+SPLASH=$OBJ/fujiblog-splash.bin
+z88dk-z80asm -b -mz80 -m -r0xA000 -L"$ZCCCFG/../clibs/z80" -L"$ZCCCFG/../clibs" -lz80_clib -lndos -lz80_crt0 \
+  -o"$SPLASH" "$OBJ/splash_entry.asm" $OBJS "$OBJ/trs80_console_asm.asm"
+OBJS=""
+
+# src/shared/ but splash.c, above, and nio_net.c, which only the nio build links
+SHARED=$(ls src/shared/*.c | grep -v -e '/nio_net\.c$' -e '/splash\.c$')
 
 if [ "$FUJINET" = nio ]; then
   need sjasmplus "https://github.com/z00m128/sjasmplus"
@@ -151,12 +164,11 @@ fi
 # -r0x3000: everything links at 3000h, crt0 first (assembled from copies, so
 # their objects land in the build directory)
 cp src/model4/crt0.asm "$OBJ/crt0.asm"
-cp "$T80/trs80_console_asm.asm" "$OBJ/trs80_console_asm.asm"
 z88dk-z80asm -b -mz80 -m -r0x3000 \
   $LIBS -L"$ZCCCFG/../clibs/z80" -L"$ZCCCFG/../clibs" -lz80_clib -lndos -lz80_crt0 \
   -o"$OBJ/fujiblog.bin" "$OBJ/crt0.asm" $OBJS "$OBJ/trs80_console_asm.asm"
 
-python3 -I support/model4/mkcmd.py "$OBJ/fujiblog.bin" "$OBJ/fujiblog.map" "$CLIENT" "$OUT/FUJIBLOG.CMD"
+python3 -I support/model4/mkcmd.py "$OBJ/fujiblog.bin" "$OBJ/fujiblog.map" "$SPLASH" "$CLIENT" "$OUT/FUJIBLOG.CMD"
 
 # The data disk starts from LS-DOS 6.3.1's own disk, which boot-trs80-4p uses
 # but does not carry: LSDOS_DSK=<L631NEW.DSK>, or a BOOT_4P checkout that has

@@ -23,6 +23,8 @@ monitor usually runs the colour video mode, so it gets colours otherwise.
 Serial port: FUJIBLOG.EXE runs the port at @BAUD@ baud, 8N1 (8 data bits,
 no parity, 1 stop bit). Set the FujiNet's serial port to the same.
 
+The logo at the start goes away after 3 seconds, or at a key.
+
 Set the server URL and the API key under 5. Configuration. They are kept
 on the FujiNet.
 

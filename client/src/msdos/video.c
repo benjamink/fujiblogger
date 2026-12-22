@@ -203,3 +203,13 @@ int kbd_poll(void)
     int86(0x16, &r, &r);
     return key_translate(r.w.ax);
 }
+
+/* Timed by the BIOS tick count at 40:6Ch, 18.2 a second */
+void kbd_wait(uint8_t seconds)
+{
+    volatile uint16_t __far *ticks = (volatile uint16_t __far *)MK_FP(0x40, 0x6C);
+    uint16_t start = *ticks;
+
+    while (kbd_poll() < 0 && (uint16_t)(*ticks - start) < seconds * 18u)
+        ;
+}

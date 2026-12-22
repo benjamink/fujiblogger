@@ -60,6 +60,7 @@ void ui_frame(const char *title, const char *hint)
 {
     uint8_t row;
 
+    con_cursor_off();          /* the editor leaves it on; the Model 4's con_clear parks it */
     con_attr(A_NORMAL);
     con_clear();
     con_attr(A_BORDER);

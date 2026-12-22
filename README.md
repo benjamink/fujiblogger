@@ -20,6 +20,13 @@ Apple II + FujiNet   ──────PUT/GET──────►  FastAPI Ser
 - Configurable server URL — no rebuild required
 - Automatic 40/80-column detection; FujiNet version and SSID shown on startup
 
+### Other clients
+
+The same menus, post viewer and editor (`client/src/shared/`) also run on:
+
+- **TRS-80 Model 4/4P** with a FujiNet or fujinet-nio on the RS-232 port: `make model4`, see `client/src/model4/README.md`
+- **MS-DOS 3.3+ PCs** (8086, 640 KB) with a fujinet-nio on a serial port, directly or through `FUJINET.SYS`: `make msdos`, see `client/src/msdos/README.md`
+
 ### Python FastAPI Server
 
 - REST API for full post lifecycle (create, read, update, delete, publish)
@@ -49,6 +56,7 @@ fujiblogger/   (repo: fuji-blog)
 │   ├── Makefile            ← PRODUCT=fujiblog (ProDOS binary), FUJINET_LIB=4.10.0
 │   ├── mekkogx/            ← MekkoGX cross-platform build framework (submodule)
 │   ├── support/model4/     ← TRS-80 Model 4/4P build (make model4 [FUJINET=fujinet]); code in src/model4/
+│   ├── support/msdos/      ← MS-DOS build (make msdos [BAUD=…]) and QEMU smoke test; code in src/msdos/
 │   └── src/
 │       ├── main.c          ← Main loop, menu system, all screen functions
 │       ├── network.c       ← FujiNet HTTP transport layer
@@ -56,7 +64,10 @@ fujiblogger/   (repo: fuji-blog)
 │       ├── api.c           ← JSON request building and response parsing
 │       ├── api.h
 │       ├── editor.c        ← Line-based Markdown editor
-│       └── ui.c            ← Shared UI helpers
+│       ├── ui.c            ← Shared UI helpers
+│       ├── shared/         ← machine-independent app (menus, viewer, editor, settings) for Model 4 and MS-DOS
+│       ├── model4/         ← TRS-80 Model 4/4P platform code
+│       └── msdos/          ← MS-DOS platform code
 │
 └── server/                 ← FastAPI backend + React frontend
     ├── README.md           ← Server-specific docs

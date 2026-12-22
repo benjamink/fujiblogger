@@ -1,7 +1,8 @@
 /* net.h -- what FujiBlogger needs from a FujiNet: HTTP GET/PUT, JSON fields of the reply, and appkeys.
- * Two implementations, chosen by support/model4/build.sh (FUJINET=):
- *   nio/net.c      fujinet-nio's NetworkDevice, through nioclient (boot-trs80-4p) at D000h
- *   fujinet/net.c  fujinet-firmware's RS-232 build, through fujinet-lib
+ * Each machine implements it; the Model 4 has two, chosen by support/model4/build.sh (FUJINET=):
+ *   shared/nio_net.c      fujinet-nio's NetworkDevice over fujinet-nio-lib's fn_raw_call, which
+ *                         model4/nio/net.c sends through nioclient (boot-trs80-4p) at D000h
+ *   model4/fujinet/net.c  fujinet-firmware's RS-232 build, through fujinet-lib
  * One request at a time. */
 #ifndef NET_H
 #define NET_H
@@ -35,7 +36,9 @@ int16_t net_read(uint8_t *buf, uint16_t cap);
 void net_close(void);
 
 /* Appkeys, as on the other FujiNet machines (fujinet-nio keeps them in persist:///FujiNet/).
- * Values are at most 64 bytes. read returns the length, 0 if missing or on failure. */
+ * Values are at most 64 bytes. read returns the length, 0 if missing or on failure, and
+ * NET_APPKEY_NOFUJINET (dst "") when the FujiNet did not answer. */
+#define NET_APPKEY_NOFUJINET 0xFFFF
 uint16_t net_appkey_read(uint16_t creator, uint8_t app, uint8_t key, char *dst, uint16_t max);
 uint8_t net_appkey_write(uint16_t creator, uint8_t app, uint8_t key, const char *src);
 

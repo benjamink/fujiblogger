@@ -15,12 +15,11 @@ network test, and settings kept across restarts. The FujiNet build has not been 
 
 | Menu item | State |
 |---|---|
-| 1. List Posts | done (up to 20 posts; `*` marks published). In the list, **R** reads a post (its Markdown word-wrapped to 78 columns, scrolled with Up/Down and SHIFT+Up/Down, the first 8K shown), **E** edits it, **P** publishes or unpublishes it, **D** deletes it (after Y/N). ENTER reads |
-| 2. New Post | done: title and category, then the text in the editor (below); F1 saves it as a draft |
-| 3. Edit Post, 4. Toggle Publish, 5. Delete Post | done: the same list, with ENTER doing that. Posts over 8K, or whose title or category is longer than 70 / 30 characters, can be read but not edited |
-| 6. Stats | done: posts, categories and average size, posts each month of the year and each category as bars |
-| 7. Network Status | done (`T` pings the server and checks the API key) |
-| 8. Configuration | done (server URL and API key, in the same appkeys the Apple II client uses) |
+| 1. New Post | done: title and category, then the text in the editor (below); F1 saves it as a draft |
+| 2. Edit Posts | done (up to 20 posts; `*` marks published). ENTER or **R** opens a post for reading (its Markdown word-wrapped to 78 columns, scrolled with Up/Down and SHIFT+Up/Down, the first 8K shown), **E** for editing, **P** publishes or unpublishes it, **D** deletes it (after Y/N). With a post open, **E** edits its text, **T** its title and category and then the text, and **P** and **D** work as in the list; saving or leaving the editor comes back to reading. Posts over 8K, or whose title or category is longer than 70 / 30 characters, can be read but not edited |
+| 3. Stats | done: posts, categories and average size, posts each month of the year and each category as bars |
+| 4. Network Status | done (`T` pings the server and checks the API key) |
+| 5. Configuration | done (server URL and API key, in the same appkeys the Apple II client uses) |
 
 ## Keys
 
@@ -28,7 +27,7 @@ The 4P has no ESC or TAB key: **BREAK** goes back or cancels, **Up/Down** move, 
 pick a menu item directly, **Q** quits. In a text field, **Left** deletes the last character and
 **SHIFT+Left** clears it.
 
-In the editor (New Post, Edit Post), typing inserts. CLEAR on its own sends LS-DOS nothing, and Left sends the same
+In the editor (New Post, Edit Posts), typing inserts. CLEAR on its own sends LS-DOS nothing, and Left sends the same
 code as Backspace, so:
 
 | Key | |
@@ -41,11 +40,21 @@ code as Backspace, so:
 | ENTER | new line |
 | F1 | save |
 | BREAK | leave (asks first if the text changed) |
+| F2 | publish or unpublish the post, without saving the text (Edit Posts) |
+| CTL+R | delete the post, after Y/N (Edit Posts) |
 | F3 | these keys |
 
 A post holds up to 8K. The text is word-wrapped to 78 columns as in the viewer. Keys that are already
 waiting are handled before the screen is redrawn, and a redraw stops for a key, because LS-DOS only sees
 a key while it is held down.
+
+## The code
+
+The menus, the post viewer, the editor and the settings are in `src/shared/` (`app.c`, `doc.c`, `editor.c`,
+`settings.c`), shared with the MS-DOS client (`src/msdos/README.md`) and any other machine. They see the 4 through `src/model4/platform.h`: the 80x24
+layout, logical keys (`K_BACK` is BREAK, `K_SAVE` F1, and so on) and their names for key help, the
+keyboard poll and the character mapping (`plat.c`), and nio-config's console and widgets. `ui.c` draws
+the frame and holds the editor's help screen.
 
 ## Building
 
@@ -91,11 +100,12 @@ For FujiNet, copy FUJIBLOG/CMD to an LS-DOS disk and run `FUJIBLOG`.
 
 ## How it talks to the server
 
-`net.h` is all the program uses: open a GET or PUT, write a body, wait for the result, read JSON fields,
-close, and appkeys. `nio/net.c` and `fujinet/net.c` implement it.
+`src/shared/net.h` is all the program uses: open a GET or PUT, write a body, wait for the result, read JSON
+fields, close, and appkeys. `src/shared/nio_net.c` and `fujinet/net.c` implement it.
 
-- **fujinet-nio** (`nio/net.c`): the NetworkDevice (`0xFD`, fujinet-nio `docs/network_device_protocol.md`)
-  written out by hand and sent through nioclient's `nio_request` at D003h. JSON fields come from
+- **fujinet-nio** (`src/shared/nio_net.c`): the NetworkDevice (`0xFD`, fujinet-nio
+  `docs/network_device_protocol.md`) written out by hand over fujinet-nio-lib's `fn_raw_call`, which
+  `nio/net.c` sends through nioclient's `nio_request` at D003h. JSON fields come from
   TranslateConfigure on the open request, then Read. The FujiNet keeps the body for repeated queries,
   **but only if nothing read the raw body first**. The HTTP status comes from Info. Bodies go 512 bytes a
   packet.

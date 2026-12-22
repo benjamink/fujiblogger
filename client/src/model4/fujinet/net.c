@@ -16,7 +16,7 @@
 #include <string.h>
 #include <fujinet-fuji.h>
 #include <fujinet-network.h>
-#include "../net.h"
+#include "net.h"
 
 #define DEVSPEC_MAX 140
 

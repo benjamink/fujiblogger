@@ -12,6 +12,9 @@
 #
 # The .img files are made only given LS-DOS 6.3.1's disk (below).
 #
+# The program is src/shared/ (menus, posts, the editor: the same on every machine)
+# over src/model4/ (platform.h: the screen, keys and nio-config's console).
+#
 # Not a mekkogx platform: fujinet-lib has no Model 4 bus (src/model4/fujinet/
 # supplies one, as in fujinet-battleship and fujinet-fujitzee), the nio build
 # uses fujinet-nio-lib, and both link their own LS-DOS start-up
@@ -80,7 +83,7 @@ if [ -z "${NIO_CONFIG:-}" ]; then
 fi
 T80=$NIO_CONFIG/src/platform/trs80
 
-CFLAGS="+z80 -clib=classic -compiler=sccz80 -O3 -D__TRS80M4__ -Isrc/model4 -I$T80"
+CFLAGS="+z80 -clib=classic -compiler=sccz80 -O3 -D__TRS80M4__ -Isrc/shared -Isrc/model4 -I$T80"
 OBJS=""
 LIBS=""
 
@@ -92,6 +95,9 @@ compile() {
     OBJS="$OBJS $o"
   done
 }
+
+# src/shared/ but nio_net.c, which only the nio build links
+SHARED=$(ls src/shared/*.c | grep -v '/nio_net\.c$')
 
 if [ "$FUJINET" = nio ]; then
   need sjasmplus "https://github.com/z00m128/sjasmplus"
@@ -110,7 +116,7 @@ if [ "$FUJINET" = nio ]; then
     "$BOOT_4P/fujinet/z80/nioclient_config.asm"
 
   CFLAGS="$CFLAGS -I$NIO_LIB/include"
-  compile src/model4/*.c "$T80/trs80_console.c" "$T80/ui_widgets.c" \
+  compile $SHARED src/shared/nio_net.c src/model4/*.c "$T80/trs80_console.c" "$T80/ui_widgets.c" \
     src/model4/nio/*.c "$NIO_LIB"/src/legacy/*.c
 else
   if [ -z "${FN_LIB:-}" ]; then
@@ -139,7 +145,7 @@ else
   z88dk-z80asm -x"$OBJ/fujinet.lib" $FNOBJS
   LIBS="-L$OBJ -lfujinet"
 
-  compile src/model4/*.c "$T80/trs80_console.c" "$T80/ui_widgets.c" src/model4/fujinet/*.c
+  compile $SHARED src/model4/*.c "$T80/trs80_console.c" "$T80/ui_widgets.c" src/model4/fujinet/*.c
 fi
 
 # -r0x3000: everything links at 3000h, crt0 first (assembled from copies, so

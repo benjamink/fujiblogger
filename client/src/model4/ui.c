@@ -1,7 +1,6 @@
-/* ui.c -- see ui.h. */
+/* ui.c -- ui.h on the Model 4: the frame over nio-config's con_* console (80x24, no reverse video). */
 #include <string.h>
 #include "ui.h"
-#include "ui_widgets.h"
 
 /* Model 4 block graphics (80h + a 2x3 cell bitmap): a line in the top / middle third of the cell */
 #define RULE_TOP ((char) 0x83)
@@ -74,7 +73,7 @@ void ui_frame(const char *title, const char *hint)
 
 void ui_footer(const char *text)
 {
-    con_fill(21, 0, CON_COLS, RULE_MID);
+    con_fill(UI_STATUS - 1, 0, CON_COLS, RULE_MID);
     msg_draw(UI_FOOT, text);
 }
 
@@ -89,11 +88,20 @@ void ui_status_wait(const char *text)
     con_getkey();
 }
 
-char *ui_dec(char *p, uint16_t v)
-{
-    char t[6];
-    uint8_t n = 0;
-    do { t[n++] = '0' + v % 10; v /= 10; } while (v);
-    while (n) *p++ = t[--n];
-    return p;
-}
+const char *const ui_editor_help[] = {
+    "Arrows             move",
+    "SHIFT+Left/Right   start / end of the line",
+    "SHIFT+Up/Down      a page up / down",
+    "SHIFT+CLEAR        delete the character before the cursor",
+    "CTL+D              delete the character under the cursor",
+    "ENTER              new line",
+    "F1                 save the post",
+    "BREAK              leave (asks first if the text changed)",
+    "F2                 publish or unpublish the post, as last saved (Edit Posts)",
+    "CTL+R              delete the post (Edit Posts; asks first)",
+    "",
+    "Markdown: # heading, *italic*, **bold**, - list item, a blank line between paragraphs.",
+    "",
+    "Press any key.",
+    0
+};

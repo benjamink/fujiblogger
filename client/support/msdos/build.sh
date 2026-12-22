@@ -69,14 +69,23 @@ if [ -z "${NIO_LIB:-}" ]; then
 fi
 NIO_LIB=$(cd "$NIO_LIB" && pwd)
 
-# fujinet-nio-lib's own make, its objects and archives kept in build/msdos/. The serial
-# backend's objects are per baud rate: its make doesn't notice a changed define.
+# fujinet-nio-lib's own make, its objects and archives kept in build/msdos/. Its make doesn't
+# notice a changed define, so the defines are kept beside the objects and a change rebuilds them all;
+# the serial backend's are per baud rate, so switching BAUD back and forth doesn't.
 # nio_lib <target> <dir> [defines]: $OBJ/<dir>/fujinet-nio-<target>.lib
 nio_lib() {
+  if [ "$(cat "$OBJ/$2/defines" 2>/dev/null)" != "${3:-}" ]; then
+    rm -rf "${OBJ:?}/$2"
+    mkdir -p "$OBJ/$2"
+    printf '%s\n' "${3:-}" > "$OBJ/$2/defines"
+  fi
   make --no-print-directory -s -C "$NIO_LIB" -f makefiles/build.mk TARGET="$1" PROGRAM=fujinet-nio \
     OBJDIR="$ROOT/$OBJ/$2/obj" BUILDDIR="$ROOT/$OBJ/$2" TARGET_CFLAGS="${3:-}" lib >/dev/null
 }
-nio_lib msdos-serial "nio-serial-$BAUD" "-DFN_MSDOS_BAUD_DIVISOR=$DIVISOR"
+# FN_SESSION_READ_POLL_TIMEOUT: the stream transport waits for a reply (5 s) in polls of this many
+# ms, but msdos-serial times a poll in BIOS ticks: 10 ms rounds up to one 55 ms tick and the wait
+# to 55 s. 110 ms is two ticks a poll (110-165 ms), so about 46 polls: 5-8 s.
+nio_lib msdos-serial "nio-serial-$BAUD" "-DFN_MSDOS_BAUD_DIVISOR=$DIVISOR -DFN_SESSION_READ_POLL_TIMEOUT=110"
 nio_lib msdos-f5 nio-f5
 SERIAL_LIB=$OBJ/nio-serial-$BAUD/fujinet-nio-msdos-serial.lib
 F5_LIB=$OBJ/nio-f5/fujinet-nio-msdos-f5.lib

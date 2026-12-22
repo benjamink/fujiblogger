@@ -1,4 +1,4 @@
-"""qemu_smoke.py -- boots MS-DOS 6.22 in QEMU and drives r2r/msdos/FUJIBLF5.EXE end to end:
+"""qemu_smoke.py -- boots MS-DOS 6.22 and 3.30a in QEMU and drives r2r/msdos/FUJIBLF5.EXE end to end:
   local FujiBlogger server (../server, uv) with a test API key and two seeded posts
   <- the fujinet-nio POSIX build (fujibus-tcp), QEMU's COM1 connected to its TCP port
   <- FUJINET.SYS (NIO) <- FUJIBLF5.EXE, on a copy of a 1.44 MB MS-DOS boot floppy.
@@ -38,8 +38,10 @@ QEMU = "qemu-system-i386"
 KEY = "dos-smoke-key"
 PROMPT = "A:\\>"
 # Seconds for "FujiNet not answering": FUJINET.SYS waits its default 15 s three times (F5), and
-# fujinet-nio-lib's stream transport retries on the serial path (about 55 s measured)
+# fujinet-nio-lib's stream transport retries on the serial path
 STOPPED_LIMIT = 60
+# The serial EXE measured 55 s, too close to 60 s to leave room for a slower host
+STOPPED_LIMIT_SERIAL = 90
 
 
 def tool(name):
@@ -134,20 +136,25 @@ class Qemu:
              "-chardev", "socket,id=fujinet,host=127.0.0.1,port=%d,reconnect-ms=1000" % nio_port,
              "-serial", "chardev:fujinet", "-qmp", "unix:%s,server,nowait" % self.mon_path],
             stdout=log, stderr=subprocess.STDOUT)
-        end = time.time() + 20
-        while True:
-            try:
-                self.sock = socket.socket(socket.AF_UNIX)
-                self.sock.connect(self.mon_path)
-                break
-            except OSError:
-                if time.time() > end or self.proc.poll() is not None:
-                    raise AssertionError("QEMU did not start; see %s.qemu.log" % name)
-                time.sleep(0.2)
-        self.sock.settimeout(30)
-        self.buf = b""
-        self._reply()                                   # the greeting
-        self.qmp("qmp_capabilities")
+        try:
+            end = time.time() + 20
+            while True:
+                try:
+                    self.sock = socket.socket(socket.AF_UNIX)
+                    self.sock.connect(self.mon_path)
+                    break
+                except OSError:
+                    if time.time() > end or self.proc.poll() is not None:
+                        raise AssertionError("QEMU did not start; see %s.qemu.log" % name)
+                    time.sleep(0.2)
+            self.sock.settimeout(30)
+            self.buf = b""
+            self._reply()                               # the greeting
+            self.qmp("qmp_capabilities")
+        except BaseException:
+            self.proc.kill()                            # do not leave QEMU running
+            self.proc.wait()
+            raise
 
     def _reply(self):
         """The next QMP message that is not an event"""
@@ -293,8 +300,11 @@ DOS33_DROP = ["EGA.CPI", "4201.CPI", "5202.CPI", "FDISK.COM", "SELECT.COM", "REP
               "PRINTER.SYS", "DISPLAY.SYS", "KEYBOARD.SYS", "KEYB.COM", "COUNTRY.SYS", "NLSFUNC.EXE"]
 
 
-def mtools(mt, tool, *args):
-    return subprocess.run([mt[tool]] + list(args), check=True, capture_output=True).stdout
+def mtools(mt, tool, *args, check=True):
+    r = subprocess.run([mt[tool]] + list(args), capture_output=True)
+    if check and r.returncode:
+        raise AssertionError("%s failed (a full floppy?): %s" % (tool, r.stderr.decode(errors="replace").strip()))
+    return r.stdout
 
 
 def make_floppy(tmp, name, exe, driver, mt, dos33=False):
@@ -305,7 +315,8 @@ def make_floppy(tmp, name, exe, driver, mt, dos33=False):
     device = [l for l in cfg if b"FUJINET.SYS" in l.upper()]
     if dos33:
         shutil.copyfile(DOS33, img)
-        mtools(mt, "mdel", "-i", img, *["::" + f for f in DOS33_DROP])
+        for f in DOS33_DROP:                             # a file that is not there is fine
+            mtools(mt, "mdel", "-i", img, "::" + f, check=False)
         if os.path.isfile(DOS33_CHKDSK):                 # for the memory figure (disk 2 of 4)
             chkdsk = os.path.join(tmp, "CHKDSK.COM")
             mtools(mt, "mcopy", "-o", "-i", DOS33_CHKDSK, "::CHKDSK.COM", chkdsk)
@@ -583,7 +594,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     check(q, "2 posts")
     check(q, "* Hello from an MS-DOS PC")
     q.key("esc")
-    fujinet_stopped(q, fn)
+    fujinet_stopped(q, fn, STOPPED_LIMIT_SERIAL)
     menu(q, "q")
     check(q, PROMPT)
     q.stop()

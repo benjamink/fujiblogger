@@ -44,12 +44,8 @@
 /* Forward declarations */
 void main_menu(void);
 void show_splash(void);
-void list_posts(void);
-void view_post(const char *id);
 void new_post(void);
-void edit_post(void);
-void toggle_publish(void);
-void delete_post(void);
+void edit_posts(void);
 void show_stats(void);
 void show_network_status(void);
 void get_screen_width(void);
@@ -59,7 +55,7 @@ static void appkey_load(void);
 static void appkey_save(void);
 int  read_line(char *buf, int maxlen);
 void read_line_with_default(char *buf, int maxlen);
-void body_editor(void);
+int  body_editor(int top_line);
 int  editor_count_lines(const char *body);
 int  editor_get_line(const char *body, int n, char *buf, int buf_len);
 int  editor_replace_line(char *body, int body_max, int n, const char *new_text);
@@ -87,9 +83,12 @@ static char s_titles[MAX_API_POSTS][MAX_API_TITLE_LEN + 1];
 static int  s_pub[MAX_API_POSTS];
 static char s_path[16];
 static char s_val[MAX_API_TITLE_LEN + 1];
-static char s_body[MAX_API_MARKDOWN_BODY_LEN + 1];
+static char s_body[MAX_API_MARKDOWN_BODY_LEN + 2];  /* + 1 to see that a post is longer, + NUL */
 static char s_json_buf[512];  /* >= BODY_CHUNK_SIZE(480) + "SEQ\n"; also fits metadata JSON */
-static char s_id_result[MAX_API_ID_LEN + 1];
+static char s_id_result[MAX_API_CATEGORY_LEN + 1];  /* a category, or a short query result */
+static int  s_sel;       /* the open post's place in s_ids/s_pub; -1 for a new post */
+static uint8_t s_long;   /* the open post is longer than s_body holds: read only */
+static uint8_t s_dirty;  /* the open post has changes that are not saved */
 
 /* Build the ?key= / &key= query fragment for admin (write) requests.
    The IWM firmware can't send an Authorization header, so the pre-shared key
@@ -115,6 +114,7 @@ static const char s_months_str[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
    holds the key combination — to distinguish OA+? from a bare '?'.      */
 #ifdef __CC65__
 #define OA_HELD()  ((*(volatile uint8_t *)0xC061) & 0x80u)
+#define GETKEY()   cgetc()
 
 static void show_help_screen(const char *title,
                               const char *const *lines, uint8_t n)
@@ -129,6 +129,8 @@ static void show_help_screen(const char *title,
     ui_hline();
     cgetc();
 }
+#else
+#define GETKEY()   getchar()
 #endif
 
 /* Static forward declarations — helpers defined near body_editor but
@@ -181,7 +183,9 @@ static void wait_key(void)
    returns fewer bytes than requested (end of body).  Within each slice we read
    in SmartPort blocks (network_read returns ~512 bytes per call).
 
-   Returns the number of bytes stored in s_body (0 on error/empty). */
+   Returns the number of bytes stored in s_body, or -1 on error (already shown):
+   part of a body must not be edited and saved.  Asks for one byte more than a
+   post may have here, and sets s_long when it is there. */
 #define BODY_FETCH_CHUNK 480
 
 static int fetch_body(const char *id)
@@ -194,8 +198,8 @@ static int fetch_body(const char *id)
 
     total = 0;
     for (;;) {
-        if (total >= MAX_API_MARKDOWN_BODY_LEN) break;
-        want = MAX_API_MARKDOWN_BODY_LEN - total;
+        want = MAX_API_MARKDOWN_BODY_LEN + 1 - total;
+        if (want == 0) break;
         if (want > BODY_FETCH_CHUNK) want = BODY_FETCH_CHUNK;
 
         snprintf(s_spec, sizeof(s_spec),
@@ -203,12 +207,8 @@ static int fetch_body(const char *id)
                  server_url, id, total, want);
         perr = network_open(s_spec, OPEN_MODE_HTTP_GET, OPEN_TRANS_NONE);
         if (perr) {
-            if (total == 0) {
-                screen_error("Body fetch error", (int)perr);
-                s_body[0] = '\0';
-                return 0;
-            }
-            break;   /* keep what we already fetched */
+            screen_error("Body fetch error", (int)perr);
+            return -1;
         }
 
         /* Wait for the slice's response to start arriving. */
@@ -237,8 +237,75 @@ static int fetch_body(const char *id)
         if (got < want) break;   /* short slice => end of body */
     }
 
+    s_long = total > MAX_API_MARKDOWN_BODY_LEN;
+    if (s_long) total = MAX_API_MARKDOWN_BODY_LEN;
     s_body[total] = '\0';
     return total;
+}
+
+/* PUT /api/posts[/<id>]<action> with a JSON (or /append) body, and the key.
+   Every write goes this way: the IWM firmware discards a POST body, and in
+   DATA mode it keeps what network_write() sends on a PUT (see CLAUDE.md).
+   `body` may be s_json_buf.  Returns 1 when the server answered with the
+   post's id, which is left in s_json_buf. */
+static uint8_t put_post(const char *id, const char *action, const char *body)
+{
+    int16_t pn;
+
+    snprintf(s_spec, sizeof(s_spec), "N1:%s/api/posts%s%s%s%s", server_url,
+             id[0] ? "/" : "", id, action, key_suffix(0));
+    if (network_open(s_spec, OPEN_MODE_HTTP_PUT, OPEN_TRANS_NONE))
+        return 0;
+    network_write(s_spec, (uint8_t *)body, (uint16_t)strlen(body));
+    network_json_parse(s_spec);          /* triggers the HTTP transaction */
+    s_json_buf[0] = '\0';
+    pn = network_json_query(s_spec, "/id", s_json_buf);
+    network_close(s_spec);
+    return pn > 0 && s_json_buf[0] != '\0';
+}
+
+/* Put a one-line message on screen row `row`, replacing what was there. */
+static void row_msg(uint8_t row, const char *text)
+{
+#ifdef __CC65__
+    gotoxy(0, row);
+    cputs(text);
+    cclear((uint8_t)(screen_width - 1 - (int)strlen(text)));
+#else
+    (void)row;
+    printf("  %s\n", text);
+#endif
+}
+
+/* Do 'P' (publish or unpublish) or 'D' (delete, after Y/N) on the post s_sel,
+   with messages on screen row `row`.  Returns 1 when it was deleted. */
+static uint8_t post_cmd(char cmd, uint8_t row)
+{
+    uint8_t ok;
+
+    if (cmd == 'D') {
+        row_msg(row, "Delete this post? Y/N");
+        if (toupper(GETKEY()) != 'Y') {
+            row_msg(row, "");
+            return 0;
+        }
+    }
+    row_msg(row, "Sending...");
+    if (cmd == 'P') {
+        ok = put_post(s_ids[s_sel], "/publish",
+                      s_pub[s_sel] ? "{\"published\":false}"
+                                   : "{\"published\":true}");
+        if (ok) s_pub[s_sel] = !s_pub[s_sel];
+    } else {
+        ok = put_post(s_ids[s_sel], "/delete", "{}");
+    }
+    if (!ok) {
+        row_msg(row, "Server error. Press any key.");
+        GETKEY();
+        cmd = 0;
+    }
+    row_msg(row, "");
+    return cmd == 'D';
 }
 
 /* Fetch /api/posts/summaries (with optional suffix, e.g. "?published_only=true")
@@ -294,9 +361,10 @@ static int fetch_post_list(const char *suffix)
     return count;
 }
 
-/* Display a numbered post list and prompt for a selection.
-   Returns the 0-based index chosen, or -1 if the user cancelled or
-   there are no posts (error/empty already displayed). */
+/* Display a numbered post list, starting on s_sel, and let the user choose.
+   Publishes and unpublishes here.  Returns 'R' (read) or 'E' (edit) with the
+   post in s_sel, 'D' when it was deleted, or 0 if the user cancelled or there
+   are no posts (already displayed). */
 #ifdef __CC65__
 /* Draw one post row at its screen position, highlighted or normal.
    Post rows start at row 3 (caller has drawn header/hline/blank above). */
@@ -325,14 +393,14 @@ static void pfl_draw_row(int idx, int hi, int maxw, int cols, int ind)
 }
 #endif
 
-static int pick_from_list(int count)
+static char pick_from_list(int count)
 {
     int i, tlen, maxw;
 
     if (count == 0) {
         printf("  No posts found.\n\n");
         wait_key();
-        return -1;
+        return 0;
     }
 
     maxw = screen_width - (screen_width >= 80 ? 28 : 12);
@@ -349,41 +417,35 @@ static int pick_from_list(int count)
     {
         uint8_t cols = (uint8_t)screen_width;
         uint8_t ind  = (cols >= 80) ? 20 : 4;
-        int sel = 0, done = 0, ch;
+        uint8_t foot = (uint8_t)(count + 6);   /* blank row, hline, hint */
+        char ch;
 
         for (i = 0; i < count; i++)
             pfl_draw_row(i, 0, maxw, (int)cols, (int)ind);
-
-        /* Footer: blank row then hline then hint */
-        gotoxy(0, (uint8_t)(3 + count));
-        printf("\n");
+        gotoxy(0, (uint8_t)(foot - 2));
         ui_hline();
-        cputs("  Arrow keys / Return, or 1-9 / Q");
 
-        pfl_draw_row(0, 1, maxw, (int)cols, (int)ind);
-
-        while (!done) {
-            ch = cgetc();
-            if (ch == 0x0B) {               /* up   */
-                pfl_draw_row(sel, 0, maxw, (int)cols, (int)ind);
-                sel = (sel > 0) ? sel - 1 : count - 1;
-                pfl_draw_row(sel, 1, maxw, (int)cols, (int)ind);
+        for (;;) {
+            pfl_draw_row(s_sel, 1, maxw, (int)cols, (int)ind);
+            row_msg(foot, "  Return:Read E:Edit P:Pub D:Del Q:Back");
+            ch = (char)toupper(cgetc());
+            if (ch == 'Q' || ch == 27) return 0;
+            if (ch == 'E') return 'E';
+            if (ch == 0x0D) return 'R';
+            if (ch == 'P' || ch == 'D') {
+                if (post_cmd(ch, foot)) return 'D';
+                continue;
+            }
+            pfl_draw_row(s_sel, 0, maxw, (int)cols, (int)ind);
+            if (ch == 0x0B) {                /* up   */
+                s_sel = (s_sel > 0) ? s_sel - 1 : count - 1;
             } else if (ch == 0x0A) {         /* down */
-                pfl_draw_row(sel, 0, maxw, (int)cols, (int)ind);
-                sel = (sel < count - 1) ? sel + 1 : 0;
-                pfl_draw_row(sel, 1, maxw, (int)cols, (int)ind);
-            } else if (ch == 0x0D) {         /* Return */
-                done = 1;
+                s_sel = (s_sel < count - 1) ? s_sel + 1 : 0;
             } else if (ch >= '1' && ch < '1' + count) {
-                pfl_draw_row(sel, 0, maxw, (int)cols, (int)ind);
-                sel = ch - '1';
-                pfl_draw_row(sel, 1, maxw, (int)cols, (int)ind);
-                done = 1;
-            } else if (toupper(ch) == 'Q') {
-                sel = -1; done = 1;
+                s_sel = ch - '1';
+                return 'R';
             }
         }
-        return sel;
     }
 #else
     for (i = 0; i < count; i++)
@@ -394,17 +456,17 @@ static int pick_from_list(int count)
     {
         int ch = getchar();
         putchar('\n');
-        if (ch >= '1' && ch < '1' + count) return ch - '1';
-        return -1;
+        if (ch < '1' || ch >= '1' + count) return 0;
+        s_sel = ch - '1';
+        return 'R';
     }
 #endif
 }
 
 /* ── fetch_category_list ───────────────────────────────────── */
 /* Fetches /api/categories and stores names in s_titles[].  s_ids[] and
-   s_val[] are deliberately NOT touched: s_ids[] may hold a live post-ID
-   for edit_post's Phase 4, and s_val[] holds the post title entered before
-   pick_category() was called.
+   s_val[] are deliberately NOT touched: s_ids[] holds the open post's ID,
+   and s_val[] holds the post title entered before pick_category() was called.
    Returns count (0..MAX_API_POSTS) or -1 on connection error. */
 static int fetch_category_list(void)
 {
@@ -614,19 +676,17 @@ void show_splash(void)
 /* ── main_menu ─────────────────────────────────────────────── */
 
 /* Menu item data — file-scope statics to stay off the cc65 stack. */
-static const char *const s_menu_labels[9] = {
-    "1.  List Posts",
-    "2.  New Post",
-    "3.  Edit Post",
-    "4.  Toggle Publish",
-    "5.  Delete Post",
-    "6.  Stats",
-    "7.  Network Status",
-    "8.  Configuration",
+#define MENU_N 6
+static const char *const s_menu_labels[MENU_N] = {
+    "1.  New Post",
+    "2.  Edit Posts",
+    "3.  Stats",
+    "4.  Network Status",
+    "5.  Configuration",
     "Q.  Quit"
 };
-static const char s_menu_keys[9] = {
-    '1','2','3','4','5','6','7','8','Q'
+static const char s_menu_keys[MENU_N] = {
+    '1','2','3','4','5','Q'
 };
 
 #ifdef __CC65__
@@ -731,13 +791,13 @@ void main_menu(void)
         ui_header("MAIN MENU", "Q: Quit");
         ui_hline();
 
-        /* Footer at row 13 (items span rows 3-11, row 12 blank) */
-        gotoxy(0, 13);
+        /* Footer: items span rows 3-8, row 9 blank */
+        gotoxy(0, 3 + MENU_N + 1);
         ui_hline();
-        cputs("  Arrow keys / Return, or 1-8 / Q");
+        cputs("  Arrow keys / Return, or 1-5 / Q");
 
         do {
-            sel = run_menu(s_menu_labels, s_menu_keys, 9, 3, cols, ind);
+            sel = run_menu(s_menu_labels, s_menu_keys, MENU_N, 3, cols, ind);
         } while (sel == -2);  /* -2 = help shown, redraw and retry */
         choice = (sel >= 0) ? s_menu_keys[sel] : 0;
     }
@@ -748,15 +808,9 @@ void main_menu(void)
     ui_header("MAIN MENU", "Q: Quit");
     ui_hline();
     printf("\n");
-    ui_indent(); printf("1.  List Posts\n");
-    ui_indent(); printf("2.  New Post\n");
-    ui_indent(); printf("3.  Edit Post\n");
-    ui_indent(); printf("4.  Toggle Publish\n");
-    ui_indent(); printf("5.  Delete Post\n");
-    ui_indent(); printf("6.  Stats\n");
-    ui_indent(); printf("7.  Network Status\n");
-    ui_indent(); printf("8.  Configuration\n");
-    ui_indent(); printf("Q.  Quit\n");
+    for (choice = 0; choice < MENU_N; choice++) {
+        ui_indent(); printf("%s\n", s_menu_labels[choice]);
+    }
     printf("\n");
     ui_hline();
     printf("  Select option: ");
@@ -764,14 +818,11 @@ void main_menu(void)
 #endif
 
     switch (choice) {
-        case '1': list_posts();          break;
-        case '2': new_post();            break;
-        case '3': edit_post();           break;
-        case '4': toggle_publish();      break;
-        case '5': delete_post();         break;
-        case '6': show_stats();          break;
-        case '7': show_network_status(); break;
-        case '8': show_config();         break;
+        case '1': new_post();            break;
+        case '2': edit_posts();          break;
+        case '3': show_stats();          break;
+        case '4': show_network_status(); break;
+        case '5': show_config();         break;
         case 'Q': HOME(); exit(0);
         default:  break;
     }
@@ -914,170 +965,22 @@ void test_server(void)
     } while (ch != 'Q');
 }
 
-/* ── list_posts ────────────────────────────────────────────── */
+/* ── writing posts ─────────────────────────────────────────── */
 
-void list_posts(void)
-{
-    int count;
-    int sel;
-
-    screen_loading("PUBLISHED POSTS");
-    count = fetch_post_list("?published_only=true");
-    if (count < 0) return;
-
-    HOME();
-    ui_header("PUBLISHED POSTS", "Q: Back");
-    ui_hline();
-    printf("\n");
-
-    sel = pick_from_list(count);
-    if (sel >= 0)
-        view_post(s_ids[sel]);
-}
-
-/* ── view_post ─────────────────────────────────────────────── */
-/* Fixed-frame layout (24-row screen):
-     Row  0 : header bar       (ui_header)
-     Row  1 : hline            (ui_hline)
-     Row  2 : post title
-     Row  3 : hline
-     Rows 4-22 : scrollable content viewport  (VP_HDR=4, er=19)
-     Row 23 : status bar (inverse-video)
-   On non-CC65 platforms (dev/test) a simpler character-count pager
-   is used since gotoxy() is not available.                         */
-
-void view_post(const char *id)
-{
-    int len, total_lines, er, cols;
-    int top_line, ch, tl, tc, i;
-    uint8_t perr;
-
-    er   = 19;   /* content rows: 24 total - 4 header - 1 status */
-    cols = screen_width;
-
-    /* Loading screen */
-    HOME();
-    ui_header("VIEW POST", "");
-    ui_hline();
-    printf("\n  Loading...\n");
-
-    /* Fetch title via JSON (short field — json_query is safe here). */
-    snprintf(s_spec, sizeof(s_spec), "N1:%s/api/posts/%s/markdown",
-             server_url, id);
-    perr = network_open(s_spec, OPEN_MODE_HTTP_GET, OPEN_TRANS_NONE);
-    if (perr) {
-        screen_error("Connection error", (int)perr);
-        return;
-    }
-    perr = network_json_parse(s_spec);
-    s_val[0] = '\0';
-    network_json_query(s_spec, "/title", s_val);
-    network_close(s_spec);
-
-    /* Fetch body via plain text to bypass the IWM firmware's 512-byte
-       network_json_query result limit. */
-    len = fetch_body(id);
-
-    /* Count total visual lines (with word-wrap) for scroll limiting. */
-    wp_get_pos(len, len, cols, &tl, &tc);
-    total_lines = tl + 1;
-
-    top_line = 0;
-
-#ifdef __CC65__
-    /* Draw fixed frame — never redrawn inside the loop to avoid flicker. */
-    HOME();
-    ui_header("VIEW POST", "Q:back");
-    ui_hline();
-    /* Row 2: post title, padded to full width */
-    gotoxy(0, 2);
-    {
-        int tlen = (int)strlen(s_val);
-        if (tlen > cols - 2) { s_val[cols - 2] = '\0'; tlen = cols - 2; }
-        printf("  %s", s_val);
-        for (i = tlen + 2; i < cols; i++) putchar(' ');
-    }
-    /* Row 3: separator */
-    gotoxy(0, 3);
-    for (i = 0; i < cols; i++) putchar('=');
-
-    for (;;) {
-        /* Repaint the scrollable content area */
-        vp_draw(top_line, er, len, cols);
-
-        /* Status bar: inverse-video on the last screen row.
-           String is exactly 39 chars; fill to cols-1 to avoid wrapping. */
-        gotoxy(0, VP_HDR + er);
-        revers(1);
-        printf("Arrows:scroll  Spc:pgdn  B:pgup  Q:back");
-        for (i = 39; i < cols - 1; i++) putchar(' ');
-        revers(0);
-
-        ch = cgetc();
-
-        if (ch == 'q' || ch == 'Q') break;
-        if (ch == 0x0B) {                    /* up arrow */
-            if (top_line > 0) top_line--;
-        } else if (ch == 0x0A) {             /* down arrow */
-            if (top_line + er < total_lines) top_line++;
-        } else if (ch == ' ') {              /* Space = page down */
-            top_line += er;
-            if (top_line + er > total_lines)
-                top_line = (total_lines > er) ? total_lines - er : 0;
-        } else if (ch == 'b' || ch == 'B') { /* B = page up */
-            top_line -= er;
-            if (top_line < 0) top_line = 0;
-        }
-    }
-
-#else
-    /* Non-CC65: character-count pager (no gotoxy available) */
-    {
-        const char *p = s_body;
-        int page_size = (screen_width >= 80) ? 80 * 17 : 40 * 16;
-        int chars;
-        do {
-            HOME();
-            ui_header("VIEW POST", *p ? "Spc: More  Q: Back" : "Any: Back");
-            ui_hline();
-            printf("\n  %s\n", s_val);
-            ui_hline();
-            chars = 0;
-            while (*p && chars < page_size) {
-                putchar(*p++);
-                chars++;
-            }
-            printf("\n");
-            ui_hline();
-            if (*p) {
-                printf("  [Space]: more    [Q]: back\n");
-                ch = toupper(getchar());
-            } else {
-                printf("  [END]  Press any key...\n");
-                getchar();
-                ch = 'Q';
-            }
-        } while (*p && ch != 'Q');
-    }
-#endif
-}
-
-/* ── send_body_chunks ──────────────────────────────────────────
-   Stream s_body to /api/posts/{id}/append in BODY_CHUNK_SIZE pieces.
+/* Stream s_body to /api/posts/{id}/append in BODY_CHUNK_SIZE pieces.
    Each request body is "SEQ\n<chunk>"; the server appends chunks in order
    and ignores the IWM firmware's duplicate re-flush via the seq number.
-   The post must already exist with an empty body (create, or update that
-   set markdown_body to "").  Returns 1 on success, 0 on any send failure. */
+   The post (s_sel) must already exist with an empty body (create, or update
+   that set markdown_body to "").  Returns 1 on success, 0 on any failure. */
 
 #define BODY_CHUNK_SIZE 480
 
-static int send_body_chunks(const char *post_id)
+static uint8_t send_body_chunks(void)
 {
     int total = (int)strlen(s_body);
     int off   = 0;
     int seq   = 0;
     int n, hlen;
-    uint8_t perr;
 
     while (off < total) {
         n = total - off;
@@ -1086,15 +989,8 @@ static int send_body_chunks(const char *post_id)
         /* Build "SEQ\n" header, then append the raw chunk bytes. */
         hlen = snprintf(s_json_buf, sizeof(s_json_buf), "%d\n", seq);
         memcpy(s_json_buf + hlen, s_body + off, (size_t)n);
-
-        snprintf(s_spec, sizeof(s_spec), "N1:%s/api/posts/%s/append%s",
-                 server_url, post_id, key_suffix(0));
-        perr = network_open(s_spec, OPEN_MODE_HTTP_PUT, OPEN_TRANS_NONE);
-        if (perr) return 0;
-        network_write(s_spec, (uint8_t *)s_json_buf, (uint16_t)(hlen + n));
-        perr = network_json_parse(s_spec);   /* triggers the HTTP transaction */
-        network_close(s_spec);
-        if (perr) return 0;
+        s_json_buf[hlen + n] = '\0';
+        if (!put_post(s_ids[s_sel], "/append", s_json_buf)) return 0;
 
         off += n;
         seq++;
@@ -1103,18 +999,56 @@ static int send_body_chunks(const char *post_id)
     return 1;
 }
 
-/* ── new_post ──────────────────────────────────────────────── */
+/* Send the post in s_val (title), s_id_result (category) and s_body: the
+   metadata with an EMPTY body, which clears the server-side body and resets its
+   append sequence, then the body in chunks (the FujiNet IWM write buffer caps
+   ~1 KB).  A new post (s_sel -1) becomes post 0 once the server has created it,
+   so that a second try updates it. */
+static uint8_t send_post(void)
+{
+    if (build_update_json(s_val, s_id_result, "",
+                          s_json_buf, sizeof(s_json_buf)) <= 0)
+        return 0;
+    if (!put_post(s_sel < 0 ? "" : s_ids[s_sel], "", s_json_buf))
+        return 0;
+    if (s_sel < 0) {
+        s_sel = 0;
+        strncpy(s_ids[0], s_json_buf, MAX_API_ID_LEN);
+        s_ids[0][MAX_API_ID_LEN] = '\0';
+    }
+    return send_body_chunks();
+}
+
+/* Show what will be saved and ask.  When sending fails, asks again: the
+   server may have only part of the text. */
+static void save_prompt(const char *title)
+{
+    uint8_t ok;
+
+    do {
+        HOME();
+        ui_header(title, "Y: Save  N: Discard");
+        ui_hline();
+        printf("\n");
+        printf("  Title    : %s\n", s_val);
+        printf("  Category : %s\n", s_id_result);
+        printf("  Length   : %d chars\n\n", (int)strlen(s_body));
+        ui_hline();
+        printf("  Save? (Y/N): ");
+        if (toupper(GETKEY()) != 'Y') return;
+        printf("\n  Saving");
+        ok = send_post();
+        printf(ok ? "\n  Saved.\n\n" : "\n  Not all of it was saved. Try again.\n\n");
+        wait_key();
+    } while (!ok);
+}
 
 void new_post(void)
 {
-    /* s_val = title, s_id_result = category */
-    int json_len;
-    uint8_t perr;
-    int16_t pn;
-
     s_val[0]       = '\0';
     s_id_result[0] = '\0';
     s_body[0]      = '\0';
+    s_sel          = -1;
 
     HOME();
     ui_header("NEW POST", "Esc: Cancel");
@@ -1124,321 +1058,166 @@ void new_post(void)
     read_line(s_val, MAX_TITLE_LEN);
     printf("\n");
     pick_category();
-
-    body_editor();
-
-    HOME();
-    ui_header("NEW POST", "Save Draft?");
-    ui_hline();
-    printf("\n");
-    printf("  Title    : %s\n", s_val);
-    printf("  Category : %s\n", s_id_result);
-    printf("  Length   : %d chars\n\n", (int)strlen(s_body));
-    ui_hline();
-    printf("  Save as draft? (Y/N): ");
-
-    if (toupper(getchar()) == 'Y') {
-        /* Create the post with metadata + an EMPTY body; the body is then
-           streamed in chunks (the FujiNet IWM write buffer caps ~1 KB).     */
-        json_len = build_update_json(s_val, s_id_result, "",
-                                     s_json_buf, sizeof(s_json_buf));
-        if (json_len <= 0) {
-            printf("\n  Error building request.\n");
-        } else {
-            snprintf(s_spec, sizeof(s_spec), "N1:%s/api/posts%s",
-                     server_url, key_suffix(0));
-            /* Apple IIc IWM firmware bug: network_http_set_channel_mode() always
-               delivers mode 0, so POST body writes are silently discarded.
-               PUT mode in DATA mode (mode 0) correctly stores writes to postData. */
-            perr = network_open(s_spec, OPEN_MODE_HTTP_PUT, OPEN_TRANS_NONE);
-            if (perr) {
-                printf("\n  Open error: %d\n", (int)perr);
-            } else {
-                network_write(s_spec, (uint8_t *)s_json_buf, (uint16_t)json_len);
-                printf("\n  Creating post...\n");
-                perr = network_json_parse(s_spec);
-                /* Reuse s_id_result (was category) to hold the new post id. */
-                s_id_result[0] = '\0';
-                pn = network_json_query(s_spec, "/id", s_id_result);
-                network_close(s_spec);
-                if (pn > 0 && s_id_result[0]) {
-                    printf("  Sending body");
-                    if (send_body_chunks(s_id_result))
-                        printf("\n  Draft saved!\n");
-                    else
-                        printf("\n  Error sending body.\n");
-                } else {
-                    printf("  Server error (parse %d).\n", (int)perr);
-                }
-            }
-        }
-    } else {
-        printf("\n  Cancelled.\n");
-    }
-
-    printf("\n");
-    wait_key();
+    body_editor(0);
+    save_prompt("NEW POST (DRAFT)");
 }
 
-/* ── edit_post ─────────────────────────────────────────────── */
+/* ── edit posts ────────────────────────────────────────────── */
 
-void edit_post(void)
+/* Load the post s_sel: title into s_val, category into s_id_result, text into
+   s_body.  Returns the text's length, or -1 on error (already displayed). */
+static int load_post(void)
 {
-    /* s_val = title, s_id_result = category */
-    int count;
-    int sel;
-    int ch;
-    int json_len;
     uint8_t perr;
-    int16_t pn;
 
-    /* --- Phase 1: load and display post list --- */
-    screen_loading("EDIT POST");
-    count = fetch_post_list("");
-    if (count < 0) return;
+    screen_loading("VIEW POST");
 
-    HOME();
-    ui_header("EDIT POST", "Q: Back");
-    ui_hline();
-    printf("\n");
-
-    sel = pick_from_list(count);
-    if (sel < 0) return;
-
-    /* --- Phase 2: load selected post --- */
-    HOME();
-    ui_header("EDIT POST", "");
-    ui_hline();
-    printf("\n  Loading post...\n");
-
-    /* Fetch title + category via JSON (short fields, json_query safe). */
+    /* Title and category via JSON (short fields, json_query is safe here);
+       the text as plain text, because network_json_query results are limited
+       to 512 bytes by the IWM firmware. */
     snprintf(s_spec, sizeof(s_spec), "N1:%s/api/posts/%s/markdown",
-             server_url, s_ids[sel]);
+             server_url, s_ids[s_sel]);
     perr = network_open(s_spec, OPEN_MODE_HTTP_GET, OPEN_TRANS_NONE);
     if (perr) {
         screen_error("Connection error", (int)perr);
-        return;
+        return -1;
     }
-    perr = network_json_parse(s_spec);
+    network_json_parse(s_spec);
     s_val[0]       = '\0';
     s_id_result[0] = '\0';
     network_json_query(s_spec, "/title", s_val);
     network_json_query(s_spec, "/category", s_id_result);
     network_close(s_spec);
 
-    /* Fetch body via plain text to bypass the IWM firmware's 512-byte
-       network_json_query result limit. */
-    fetch_body(s_ids[sel]);
+    return fetch_body(s_ids[s_sel]);
+}
 
-    /* --- Phase 3: edit fields --- */
-    HOME();
-    ui_header("EDIT POST", "Esc: Keep  Enter: Change");
-    ui_hline();
-    printf("\n");
-    ui_indent(); printf("Title    : ");
-    read_line_with_default(s_val, (int)sizeof(s_val));
-    printf("\n");
-    pick_category();
-    printf("\n  Body: %d chars\n", (int)strlen(s_body));
-    body_editor();
-
-    /* --- Phase 4: confirm and PUT --- */
-    HOME();
-    ui_header("EDIT POST", "Y: Save  N: Cancel");
-    ui_hline();
-    printf("\n");
-    printf("  Title    : %s\n", s_val);
-    printf("  Category : %s\n\n", s_id_result);
-    ui_hline();
-    printf("  Save changes? (Y/N): ");
-
-#ifdef __CC65__
-    ch = toupper(cgetc());
-#else
-    ch = toupper(getchar());
-#endif
-    putchar('\n');
-
-    if (ch != 'Y') {
-        printf("\n  Cancelled.\n\n");
-        wait_key();
-        return;
+/* Edit the loaded post's text from visual line `top` on, after its title and
+   category if `fields`, and offer to save.  s_dirty is set when the post in
+   memory was changed.  Returns the first line shown last, or -1 when the post
+   was deleted. */
+static int edit_post(uint8_t fields, int top)
+{
+    s_dirty = fields;
+    if (fields) {
+        HOME();
+        ui_header("EDIT POST", "Esc: Keep");
+        ui_hline();
+        printf("\n");
+        ui_indent(); printf("Title    : ");
+        read_line_with_default(s_val, (int)sizeof(s_val));
+        pick_category();
     }
+    top = body_editor(top);
+    if (top >= 0 && s_dirty)
+        save_prompt("EDIT POST");
+    return top;
+}
 
-    /* Update metadata with an EMPTY body: this clears the server-side body and
-       resets its append sequence, so we can re-stream the (possibly long) body
-       in chunks below. */
-    json_len = build_update_json(s_val, s_id_result, "",
-                                 s_json_buf, sizeof(s_json_buf));
-    if (json_len <= 0) {
-        printf("\n  Error building request.\n");
-    } else {
-        snprintf(s_spec, sizeof(s_spec), "N1:%s/api/posts/%s%s",
-                 server_url, s_ids[sel], key_suffix(0));
-        /* Same PUT + network_write workaround as new_post */
-        perr = network_open(s_spec, OPEN_MODE_HTTP_PUT, OPEN_TRANS_NONE);
-        if (perr) {
-            printf("\n  Open error: %d\n", (int)perr);
-        } else {
-            network_write(s_spec, (uint8_t *)s_json_buf, (uint16_t)json_len);
-            printf("\n  Saving");
-            perr = network_json_parse(s_spec);
-            s_id_result[0] = '\0';
-            pn = network_json_query(s_spec, "/id", s_id_result);
-            network_close(s_spec);
-            if (pn > 0 && s_id_result[0]) {
-                if (send_body_chunks(s_ids[sel]))
-                    printf("\n  Saved!\n");
-                else
-                    printf("\n  Error sending body.\n");
-            } else {
-                printf("  Server error (parse %d).\n", (int)perr);
+/* Read the post s_sel, or edit it at once when cmd is 'E'.  E and T switch to
+   editing and back, P publishes or unpublishes, D deletes.
+   Fixed-frame layout (24-row screen):
+     Row  0 : header bar, with the post's state
+     Row  1 : hline
+     Row  2 : post title
+     Row  3 : hline
+     Rows 4-22 : scrollable content viewport  (VP_HDR=4, VP_ROWS=19)
+     Row 23 : key help (inverse), or a message                               */
+#define VP_ROWS 19
+#define VP_FOOT (VP_HDR + VP_ROWS)
+
+static void open_post(char cmd)
+{
+    int len = 0, total_lines, top_line = 0, tc;
+    int cols = screen_width;
+    uint8_t load = 1;
+
+    if (cmd != 'E') cmd = 0;
+    for (;;) {                               /* each time round starts reading */
+        if (load) {
+            len = load_post();
+            if (len < 0) return;
+        }
+        /* Total visual lines (with word-wrap), for scroll limiting */
+        wp_get_pos(len, len, cols, &total_lines, &tc);
+        total_lines++;
+
+        HOME();
+#ifdef __CC65__
+        gotoxy(0, 1);
+        ui_hline();
+        gotoxy(0, 2);
+        cputs(s_val);
+        gotoxy(0, 3);
+        ui_hline();
+#endif
+        for (;;) {
+            if (top_line + VP_ROWS > total_lines)
+                top_line = (total_lines > VP_ROWS) ? total_lines - VP_ROWS : 0;
+            if (!cmd) {
+#ifdef __CC65__
+                gotoxy(0, 0);
+                ui_header("VIEW POST", s_pub[s_sel] ? "Published" : "Draft");
+                vp_draw(top_line, VP_ROWS, len, cols);
+                revers(1);
+                /* uppercase: inverse lowercase is garbled on the IIc (ui.c) */
+                row_msg(VP_FOOT, "E:EDIT T:TITLE P:PUB D:DEL SPC/B Q:BACK");
+                revers(0);
+#else
+                printf("\n  %s [%s]\n\n%s\n", s_val,
+                       s_pub[s_sel] ? "P" : "D", s_body);
+                printf("  E:Edit T:Title P:Pub D:Del Q:Back\n");
+#endif
+                cmd = (char)toupper(GETKEY());
             }
+            if (cmd == 'Q' || cmd == 27) return;
+            if (cmd == 'E' || cmd == 'T') {
+                if (!s_long) {
+                    top_line = edit_post(cmd == 'T', top_line);
+                    if (top_line < 0) return;
+                    load = s_dirty;          /* saved or not, show the server's */
+                    cmd = 0;
+                    break;
+                }
+                row_msg(VP_FOOT, "Too long to edit here. Press any key.");
+                GETKEY();
+            } else if (cmd == 'P' || cmd == 'D') {
+                if (post_cmd(cmd, VP_FOOT)) return;
+            } else if (cmd == 0x0B) {        /* up arrow */
+                if (top_line > 0) top_line--;
+            } else if (cmd == 0x0A) {        /* down arrow */
+                top_line++;
+            } else if (cmd == ' ') {         /* Space = page down */
+                top_line += VP_ROWS;
+            } else if (cmd == 'B') {         /* B = page up */
+                top_line = (top_line > VP_ROWS) ? top_line - VP_ROWS : 0;
+            }
+            cmd = 0;
         }
     }
-
-    printf("\n");
-    wait_key();
 }
 
-/* ── toggle_publish ────────────────────────────────────────── */
-
-void toggle_publish(void)
-{
-    /* s_val reused for publish JSON after post-list queries */
-    int count;
-    int sel;
-    int new_pub;
-    int ch;
-    uint8_t perr;
-    int16_t pn;
-
-    screen_loading("TOGGLE PUBLISH");
-    count = fetch_post_list("");
-    if (count < 0) return;
-
-    HOME();
-    ui_header("TOGGLE PUBLISH", "Q: Back");
-    ui_hline();
-    printf("\n");
-
-    sel = pick_from_list(count);
-    if (sel < 0) return;
-
-    new_pub = !s_pub[sel];
-
-    HOME();
-    ui_header("TOGGLE PUBLISH", "Y: Confirm  N: Cancel");
-    ui_hline();
-    printf("\n");
-    printf("  Post    : %s\n\n", s_titles[sel]);
-    printf("  Current : %s\n", s_pub[sel] ? "Published" : "Draft");
-    printf("  New     : %s\n\n", new_pub   ? "Published" : "Draft");
-    ui_hline();
-    printf("  Confirm? (Y/N): ");
-
-#ifdef __CC65__
-    ch = toupper(cgetc());
-#else
-    ch = toupper(getchar());
-#endif
-    putchar('\n');
-
-    if (ch != 'Y') return;
-
-    snprintf(s_val, sizeof(s_val), "{\"published\":%s}",
-             new_pub ? "true" : "false");
-    snprintf(s_spec, sizeof(s_spec), "N1:%s/api/posts/%s/publish%s",
-             server_url, s_ids[sel], key_suffix(0));
-
-    perr = network_open(s_spec, OPEN_MODE_HTTP_PUT, OPEN_TRANS_NONE);
-    if (perr) {
-        printf("\n  Open error: %d\n", (int)perr);
-    } else {
-        network_write(s_spec, (uint8_t *)s_val, (uint16_t)strlen(s_val));
-        printf("\n  Sending...\n");
-        perr = network_json_parse(s_spec);
-        s_id_result[0] = '\0';
-        pn = network_json_query(s_spec, "/id", s_id_result);
-        network_close(s_spec);
-        if (pn > 0 && s_id_result[0]) {
-            printf("  Done!  '%s'  ->  %s\n",
-                   s_titles[sel], new_pub ? "Published" : "Draft");
-        } else {
-            printf("  Server error (parse %d).\n", (int)perr);
-        }
-    }
-
-    printf("\n");
-    wait_key();
-}
-
-/* ── delete_post ───────────────────────────────────────────── */
-
-void delete_post(void)
+void edit_posts(void)
 {
     int count;
-    int sel;
-    int ch;
-    uint8_t perr;
-    int16_t pn;
+    char cmd;
 
-    screen_loading("DELETE POST");
-    count = fetch_post_list("");
-    if (count < 0) return;
+    s_sel = 0;
+    for (;;) {
+        screen_loading("EDIT POSTS");
+        count = fetch_post_list("");
+        if (count < 0) return;
+        if (s_sel >= count) s_sel = count ? count - 1 : 0;
 
-    HOME();
-    ui_header("DELETE POST", "Q: Back");
-    ui_hline();
-    printf("\n");
+        HOME();
+        ui_header("EDIT POSTS", "Q: Back");
+        ui_hline();
+        printf("\n");
 
-    sel = pick_from_list(count);
-    if (sel < 0) return;
-
-    HOME();
-    ui_header("DELETE POST", "Y: Delete  N: Cancel");
-    ui_hline();
-    printf("\n");
-    printf("  Post    : %s\n\n", s_titles[sel]);
-    printf("  ! PERMANENTLY DELETE !\n");
-    printf("    Cannot be undone!\n\n");
-    ui_hline();
-    printf("  Confirm? (Y/N): ");
-
-#ifdef __CC65__
-    ch = toupper(cgetc());
-#else
-    ch = toupper(getchar());
-#endif
-    putchar('\n');
-
-    if (ch != 'Y') return;
-
-    /* Apple IIc IWM firmware: OPEN_MODE_HTTP_DELETE is untested; the
-       established workaround is OPEN_MODE_HTTP_PUT + network_write().
-       The server PUT /api/posts/{id}/delete performs the deletion and
-       returns {"id":"<uuid>"} so we can confirm success. */
-    snprintf(s_spec, sizeof(s_spec), "N1:%s/api/posts/%s/delete%s",
-             server_url, s_ids[sel], key_suffix(0));
-    perr = network_open(s_spec, OPEN_MODE_HTTP_PUT, OPEN_TRANS_NONE);
-    if (perr) {
-        printf("\n  Open error: %d\n", (int)perr);
-    } else {
-        network_write(s_spec, (const uint8_t *)"{}", 2);
-        printf("\n  Deleting...\n");
-        perr = network_json_parse(s_spec);
-        s_id_result[0] = '\0';
-        pn = network_json_query(s_spec, "/id", s_id_result);
-        network_close(s_spec);
-        if (pn > 0 && s_id_result[0]) {
-            printf("  Deleted: %s\n", s_titles[sel]);
-        } else {
-            printf("  Server error (parse %d).\n", (int)perr);
-        }
+        cmd = pick_from_list(count);
+        if (!cmd) return;
+        if (cmd != 'D') open_post(cmd);
     }
-
-    printf("\n");
-    wait_key();
 }
 
 /* ── read_line ─────────────────────────────────────────────── */
@@ -1553,6 +1332,16 @@ static void we_status(int row, int len, int insert_mode)
     for (; d < 4; d++) cputc(' ');
     cputs("  ");
     cputs(insert_mode ? "INS" : "OVR");
+}
+
+/* An existing post's state and its keys, right of we_status().  Apart from it,
+   because we_status() is drawn at almost every key. */
+static void we_state(int row)
+{
+    if (s_sel < 0) return;
+    gotoxy(14, (uint8_t)row);
+    cputs(s_pub[s_sel] ? "Published" : "Draft    ");
+    cputs(" ^P:Pub ^D:Del");
 }
 #endif
 
@@ -1791,8 +1580,11 @@ static void vp_draw(int top_line, int er, int len, int cols)
    Arrow keys navigate; printable keys insert at cursor; DEL=backspace.
    Frame is drawn once. Text/scroll changes call we_draw (full repaint of
    edit area). Cursor-only movement erases old inverse char and draws new
-   one without a full repaint. */
-void body_editor(void)
+   one without a full repaint.
+   Starts at visual line `top_line`.  Sets s_dirty when the text changes.
+   Returns the first visual line shown when it ended, or -1 when the post
+   (s_sel, if not a new one) was deleted. */
+int body_editor(int top_line)
 {
     int cursor, top_char, cur_row, cur_col;
     int er, cols, ch, len;
@@ -1804,17 +1596,18 @@ void body_editor(void)
     int insert_mode = 1;   /* 1 = INSERT (default), 0 = OVERWRITE; Ctrl+O toggles */
     int ta_ch = -1;        /* type-ahead: key captured during a slow repaint */
 
-    cursor = 0; top_char = 0; cur_row = 0; cur_col = 0; tr = 0;
-    ar = 0; ac = 0;   /* cursor visual position — maintained incrementally */
     er   = (screen_width >= 80) ? 20 : 18;
     cols = screen_width;
+    len  = (int)strlen(s_body);
+    top_char = cursor = wp_offset_at(top_line, 0, len, cols);
+    cur_row = 0; cur_col = 0;
+    ar = tr = top_line; ac = 0;   /* cursor visual position — maintained incrementally */
 
     HOME();
     ui_header("BODY EDITOR", "Esc:Done  Ctrl+O:INS  Ctrl+?:Help");
     for (i = 0; i < cols; i++) putchar('-');
     putchar('\n');
 
-    len = (int)strlen(s_body);
     we_draw(top_char, cursor, er, len, cols, 0, er, &cur_row, &cur_col);
 
 #ifdef __CC65__
@@ -1827,6 +1620,7 @@ void body_editor(void)
     gotoxy(0, 1);
     for (i = 0; i < cols; i++) cputc('-');
 
+    we_state(WP_HDR + er);
     we_status(WP_HDR + er, len, insert_mode);
     gotoxy(cur_col, WP_HDR + cur_row);
 #endif
@@ -1902,6 +1696,13 @@ void body_editor(void)
                 text_changed = 1;
             }
 #ifdef __CC65__
+        } else if (s_sel >= 0 && (ch == 0x10 || ch == 0x04)) {  /* Ctrl+P, Ctrl+D */
+            if (post_cmd(ch == 0x10 ? 'P' : 'D', (uint8_t)(WP_HDR + er)))
+                return -1;
+            we_state(WP_HDR + er);
+            we_status(WP_HDR + er, len, insert_mode);
+            gotoxy(cur_col, WP_HDR + cur_row);
+            continue;
         } else if (ch == 0x1C ||                    /* Ctrl+\ = help (AppleWin) */
                    ((unsigned char)ch == 0xBF) ||   /* OA+? in AppleWin */
                    (ch == '?' && OA_HELD())) {      /* OA+? on real hardware */
@@ -1918,9 +1719,14 @@ void body_editor(void)
                     "  Insert mode:    typing shifts text right",
                     "  Overwrite mode: typing replaces at cursor",
                     "",
+                    "  EDIT POSTS",
+                    "  Ctrl+P          Publish / unpublish",
+                    "                  (the text as last saved)",
+                    "  Ctrl+D          Delete the post",
+                    "",
                     "  Ctrl+\\  This help     Esc   Exit editor"
                 };
-                show_help_screen("BODY EDITOR HELP", bh, 12);
+                show_help_screen("BODY EDITOR HELP", bh, 17);
             }
             scroll_changed = 1;                     /* force full screen redraw */
 #endif
@@ -1939,6 +1745,7 @@ void body_editor(void)
                 text_changed = 1;
             }
         }
+        if (text_changed) s_dirty = 1;
 
 #ifdef __CC65__
         /* Ultra-fast path: printable char appended at the end of the text AND
@@ -2084,6 +1891,7 @@ void body_editor(void)
                     ui_header("BODY EDITOR", "Esc:Done  Ctrl+O:INS  Ctrl+\\ :Help");
                     gotoxy(0, 1);
                     for (i = 0; i < cols; i++) cputc('-');
+                    we_state(WP_HDR + er);
                 }
                 we_status(WP_HDR + er, len, insert_mode);
                 gotoxy(cur_col, WP_HDR + cur_row);
@@ -2114,6 +1922,7 @@ void body_editor(void)
 #endif
         }
     }
+    return tr;
 }
 
 /* ── show_stats ────────────────────────────────────────────── */

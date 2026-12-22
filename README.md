@@ -151,14 +151,11 @@ If FujiNet is not detected, the client prints an error and halts.
 ```text
 === MAIN MENU ===
 
-1. List Posts
-2. New Post
-3. Edit Post
-4. Toggle Publish
-5. Delete Post
-6. Stats
-7. Network Status
-8. Configuration
+1. New Post
+2. Edit Posts
+3. Stats
+4. Network Status
+5. Configuration
 Q. Quit
 ```
 
@@ -166,37 +163,39 @@ Q. Quit
 
 #### Create a post
 
-1. `2. New Post` → enter a title
+1. `1. New Post` → enter a title
 2. Enter a category (optional, press Enter to skip)
 3. Write Markdown in the full-screen editor; `Ctrl-S` or `Esc` to save; `Ctrl-Q` to discard
 4. Post is saved as a **draft** (`published: false`) — publish it separately
 
 #### Publish or unpublish a post
 
-- `4. Toggle Publish` → pick a post from the list → the published flag is flipped and synced immediately
+- `2. Edit Posts` → pick a post → `P`, in the list or while reading it (`Ctrl-P` while editing) → the published flag is flipped and synced immediately. Unsaved text is not saved by this.
 
 #### Edit a post
 
-- `3. Edit Post` → pick a post → modify title, category, or body → save
+- `2. Edit Posts` → `Return` opens a post for reading: arrows, `Space` and `B` scroll, `E` edits its text from where you are reading, `T` its title and category and then its text
+- `Esc` leaves the editor, asks whether to save if anything changed, and comes back to reading
+- Posts longer than 2,000 characters can be read (their start) but not edited
 
 #### Delete a post
 
-- `5. Delete Post` → pick a post → confirm with `Y` at the "PERMANENTLY DELETE?" prompt
+- `2. Edit Posts` → pick a post → `D`, in the list or while reading it (`Ctrl-D` while editing) → confirm with `Y`
 
 #### View stats
 
-- `6. Stats` — two screens:
+- `3. Stats` — two screens:
   - Screen 1: total posts, total categories, per-category bar chart
   - Screen 2: monthly post histogram for the current year (Jan–Dec)
 
 #### Configure server URL
 
-- `8. Configuration` → enter the server IP and port (e.g. `http://192.168.1.50:8000`)
+- `5. Configuration` → enter the server IP and port (e.g. `http://192.168.1.50:8000`)
 - The default is `http://192.168.15.35:8001` (set at compile time in `main.c`)
 
 #### Diagnose connectivity
 
-- `7. Network Status` → shows FujiNet version, SSID, MAC
+- `4. Network Status` → shows FujiNet version, SSID, MAC
   - Press `T` → Test Server submenu:
     - `G` — GET `/api/ping` (tests basic TCP reach)
     - `P` — PUT `/api/posts` with a minimal payload (tests the full write path)
@@ -344,8 +343,8 @@ curl http://localhost:8000/api/stats
 | Symptom | Fix |
 | ------- | --- |
 | "FujiNet NOT DETECTED" | Check FujiNet is powered on, seated correctly, and running firmware ≥ 4.10.0 |
-| `7. Network Status → T → G` fails | Verify server IP/port in `8. Configuration`; confirm the machine can reach the server |
-| `7. Network Status → T → P` fails | Check server logs for the incoming PUT; ensure write endpoints return `BlogPostSummary` |
+| `4. Network Status → T → G` fails | Verify server IP/port in `5. Configuration`; confirm the machine can reach the server |
+| `4. Network Status → T → P` fails | Check server logs for the incoming PUT; ensure write endpoints return `BlogPostSummary` |
 | "Relocation/Configuration Error" on boot | ProDOS filename must be ≤ 15 chars, A–Z/0–9/period only. The binary ships as `FUJIBLOG.SYSTEM` (15 chars). |
 | Garbage characters on screen | ANSI escape codes were added without `#ifdef __CC65__` guards — remove them |
 

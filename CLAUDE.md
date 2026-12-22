@@ -319,12 +319,11 @@ possible. The web admin avoids this by using the `Authorization` header.
 ## Client Features
 
 ### Main Menu
-1. **List Posts** — View published posts or all posts (admin mode)
-2. **New Post** — Create a new unpublished post
-3. **Edit Post** — Modify an existing post
-4. **Toggle Publish** — Publish or unpublish a post
-5. **Delete Post** — Remove a post
-6. **Network Status** — Check FujiNet connectivity
+1. **New Post** — Create a new unpublished post
+2. **Edit Posts** — List all posts; read, edit, publish/unpublish and delete them
+3. **Stats** — Post counts by category and month
+4. **Network Status** — Check FujiNet connectivity
+5. **Configuration** — Server URL and API key
 
 ### Configuration Menu
 
@@ -344,16 +343,19 @@ possible. The web admin avoids this by using the `Authorization` header.
 6. Confirm server sync
 
 **Publishing a Post:**
-1. Select "Edit Post" or "List Posts"
+1. Select "Edit Posts"
 2. Choose a draft post
-3. Select "Toggle Publish" to mark it as published
-4. Changes sync to server immediately
+3. Press P, in the list or while reading it (Ctrl+P in the editor)
+4. Changes sync to server immediately; unsaved text is not saved by this
 
 **Editing:**
-1. Select "Edit Post"
-2. Choose a post from the list
-3. Modify title, categories, or Markdown body
-4. Save changes (server updates)
+1. Select "Edit Posts"
+2. Choose a post from the list; it opens for reading (`open_post()` in `main.c`)
+3. Press E to edit the text, or T for the title and category and then the text
+4. Esc, then Y to save; either way it comes back to reading
+
+D deletes (Ctrl+D in the editor), after Y/N. Posts over
+`MAX_API_MARKDOWN_BODY_LEN` (2000) are read only: saving would cut them off.
 
 ## Platform Notes — Apple IIc + FujiNet IWM Firmware
 
@@ -379,11 +381,13 @@ pn   = network_json_query(spec, "/id", id_buf);
 network_close(spec);
 ```
 
-### Main RAM is full — the QR encoder lives in the language card
+### Main RAM is tight — the QR encoder lives in the language card
 
 `apple2-fujiblog.cfg` already raises `__HIMEM__` to `$B000`, and after that the
-BSS segment ends around `$A790` against a `$A800` ceiling — roughly 100 bytes
-spare. There is no room in main RAM for a new feature of any size.
+BSS segment ends around `$A2A0` against a `$AA00` ceiling (`__HIMEM__` less the
+`$600` stack) — roughly 1.8 KB spare. There is no room in main RAM for a large
+feature. All writes go through `put_post()`; use it rather than another copy of
+the open/write/parse/query sequence.
 
 `client/src/qrcode.c` therefore compiles into the **LC segment** (`#pragma
 code-name ("LC")` / `rodata-name ("LC")`), which cc65's apple2 startup copies to
@@ -398,7 +402,7 @@ encoder currently occupies ~2.5 KB of it. Two rules follow:
 
 The 441-byte module grid is *not* in qrcode.c's BSS — `qr_display()` takes the
 buffer from the caller, and `main.c` passes `s_body`, which is idle while the
-Configuration screen is up. Adding a dedicated buffer would not fit.
+Configuration screen is up. A dedicated buffer would take a quarter of what is left.
 
 ### Soft switches must be written, not read
 
@@ -512,7 +516,7 @@ Always test G before P to isolate network vs. write-path failures. Check the Fuj
     (default: `data/.htpasswd`; set via `uv run python scripts/set_password.py`).
 
 - **Client**:
-  - Set server URL and the admin API key in **Configuration** (menu item 8);
+  - Set server URL and the admin API key in **Configuration** (menu item 5);
     both persist to FujiNet App Key storage.
 
 ## Testing

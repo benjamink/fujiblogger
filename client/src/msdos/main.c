@@ -37,6 +37,24 @@ static uint8_t is_switch(const char *a, const char *s)
     return !*a && !*s;
 }
 
+#ifndef FB_F5
+/* 1 when FUJINET.SYS (NIO) answers its detect call on INT F5h, as fujinet-nio-lib's msdos-f5 asks */
+static uint8_t f5_driver(void)
+{
+    union REGS regs;
+    struct SREGS sregs;
+
+    if (!_dos_getvect(FN_MSDOS_F5_INT))     /* an unset vector would crash the call */
+        return 0;
+    memset(&regs, 0, sizeof(regs));
+    memset(&sregs, 0, sizeof(sregs));
+    regs.x.ax = FN_MSDOS_F5_DETECT;
+    regs.x.cflag = 1;
+    int86x(FN_MSDOS_F5_INT, &regs, &regs, &sregs);
+    return !(regs.x.cflag & INTR_CF) && regs.x.ax == FN_MSDOS_F5_RESPONSE;
+}
+#endif
+
 void net_init(void)
 {
     fn_init();          /* the COM port, or FUJINET.SYS; fn_raw_call() tries again if this fails */
@@ -80,6 +98,12 @@ int main(int argc, char **argv)
     /* An unset vector would crash the detect call */
     if (!_dos_getvect(FN_MSDOS_F5_INT) || !fn_msdos_ioctl_find_drive()) {
         say("FUJINET.SYS (NIO) is not loaded. Use FUJIBLOG.EXE to talk to the FujiNet directly.\r\n");
+        return 2;
+    }
+#else
+    /* The driver owns the UART: both reading it would garble every exchange */
+    if (f5_driver()) {
+        say("FUJINET.SYS is loaded: use FUJIBLF5.EXE.\r\n");
         return 2;
     }
 #endif

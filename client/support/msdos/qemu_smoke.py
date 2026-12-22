@@ -7,8 +7,11 @@ Checks, as support/model4/mame_smoke.py: configuration (URL and key typed in, sa
 appkeys), the post list, reading a post, writing a new one in the editor and saving it, editing,
 publishing and deleting it, stats, Network Status (ping and key), quit, and that a second start reads
 the saved settings back. And for DOS: the CP437 frame, Ctrl+C and Ctrl+Break at the main menu, the
-video mode put back on quit, and Network Status with the FujiNet stopped. Then FUJIBLOG.EXE (its own
-COM1 driver) lists the posts on a second copy of the floppy with no FUJINET.SYS in CONFIG.SYS.
+video mode put back on quit, and Network Status with the FujiNet stopped (Ctrl+Break pressed while it
+waits). FUJIBLOG.EXE refuses to start beside FUJINET.SYS. Then FUJIBLOG.EXE (its own COM1 driver) lists
+the posts on a second copy of the floppy with no FUJINET.SYS in CONFIG.SYS, says the FujiNet is not
+answering within 20 s when it is stopped, and with nothing on COM1 at all reaches its main menu within
+20 s and quits.
 Then the memory each EXE needs, with DOS (and the driver) as CHKDSK reports it. All of it on MS-DOS 6.22,
 then again on MS-DOS 3.30a (a copy of its 360K startup disk, made room on, with FUJINET.SYS from the
 6.22 floppy), each with a FujiNet of its own.
@@ -38,11 +41,13 @@ NIO = os.path.expanduser(os.environ.get("NIO_BIN", os.path.join(WS, "repos", "fu
 QEMU = "qemu-system-i386"
 KEY = "dos-smoke-key"
 PROMPT = "A:\\>"
-# Seconds for "FujiNet not answering": FUJINET.SYS waits its default 15 s three times (F5), and
-# fujinet-nio-lib's stream transport retries on the serial path
+# Seconds for "FujiNet not answering": FUJINET.SYS waits its default 15 s three times (F5)
 STOPPED_LIMIT = 60
-# The serial EXE measured 55 s, too close to 60 s to leave room for a slower host
-STOPPED_LIMIT_SERIAL = 90
+# FUJIBLOG.EXE waits fujinet-nio-lib's 5 s reply timeout (in BIOS-tick polls: 5-8 s). 55 s, as it was
+# before build.sh set FN_SESSION_READ_POLL_TIMEOUT, fails this.
+STOPPED_LIMIT_SERIAL = 20
+# Seconds for FUJIBLOG.EXE to reach its main menu with nothing on COM1: one appkey read timing out
+NO_FUJINET_START_LIMIT = 20
 
 
 def tool(name):
@@ -271,13 +276,16 @@ def dos(q, command, expect=PROMPT, timeout=30):
 
 def fujinet_stopped(q, fn, limit=STOPPED_LIMIT):
     """From the main menu: Network Status -> Test with fujinet-nio stopped must say the FujiNet is not
-    answering within limit seconds, and Esc must still lead back to the menu. Starts it again."""
+    answering within limit seconds, Ctrl+Break while it waits must not end the program, and Esc must
+    still lead back to the menu. Starts it again."""
     print("network status with the FujiNet stopped")
     menu(q, "7")
     check(q, "T: test the server")
     fn.stop()
     start = time.time()
     q.type("t")
+    time.sleep(2)
+    q.key("ctrl-pause")                               # Ctrl+Break during the request
     try:
         q.wait_for("FujiNet not answering", limit)
     except AssertionError:
@@ -288,6 +296,8 @@ def fujinet_stopped(q, fn, limit=STOPPED_LIMIT):
                              % (limit, time.time() - start, inner(q.rows()[23]).strip(), q.screen()))
     print("  ok: FujiNet not answering, in %.1f s" % (time.time() - start))
     check(q, "Press any key.")
+    assert PROMPT not in q.screen(), q.screen()
+    print("  ok: Ctrl+Break while waiting did not leave the program")
     q.key("spc")
     check(q, "T: test the server")
     q.key("esc")
@@ -308,8 +318,8 @@ def mtools(mt, tool, *args, check=True):
     return r.stdout
 
 
-def make_floppy(tmp, name, exe, driver, mt, dos33=False):
-    """A copy of DOS_FLOPPY (or of DOS33_FLOPPY, made room on) with exe on it, and with or without
+def make_floppy(tmp, name, exes, driver, mt, dos33=False):
+    """A copy of DOS_FLOPPY (or of DOS33_FLOPPY, made room on) with the EXEs on it, and with or without
     FUJINET.SYS in CONFIG.SYS"""
     img = os.path.join(tmp, name)
     cfg = mtools(mt, "mtype", "-i", FLOPPY, "::CONFIG.SYS").split(b"\r\n")
@@ -337,7 +347,8 @@ def make_floppy(tmp, name, exe, driver, mt, dos33=False):
     with open(path, "wb") as f:
         f.write(b"\r\n".join(cfg) + b"\r\n")
     mtools(mt, "mcopy", "-o", "-i", img, path, "::CONFIG.SYS")
-    mtools(mt, "mcopy", "-i", img, os.path.join(OUT, exe), "::" + exe)
+    for exe in exes:
+        mtools(mt, "mcopy", "-i", img, os.path.join(OUT, exe), "::" + exe)
     return img
 
 
@@ -368,7 +379,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     fn = FujiNet(tmp, tag)
     held.append(fn)
     fn.start()
-    q = Qemu(tmp, make_floppy(tmp, tag + "-f5.img", "FUJIBLF5.EXE", True, mt, dos33), fn.port, tag + "-f5")
+    q = Qemu(tmp, make_floppy(tmp, tag + "-f5.img", ["FUJIBLF5.EXE", "FUJIBLOG.EXE"], True, mt, dos33), fn.port, tag + "-f5")
     held.append(q)
     check(q, PROMPT, 60)
     dos_f5 = dos_free(q, has_chkdsk)
@@ -377,6 +388,12 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     check(q, "REM^C")
     dos(q, "CLS")
     mode_before = q.byte(0x449)
+
+    print("%s: FUJIBLOG.EXE with FUJINET.SYS loaded" % label)
+    dos(q, "FUJIBLOG", "use FUJIBLF5.EXE")            # it leaves the UART to the driver
+    q.wait_for(PROMPT)
+    print("  ok: FUJINET.SYS is loaded: use FUJIBLF5.EXE.")
+    dos(q, "CLS")
 
     print("%s: first start (FUJIBLF5.EXE, FUJINET.SYS)" % label)
     dos(q, "FUJIBLF5", None)
@@ -583,7 +600,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     q.stop()
 
     print("%s: FUJIBLOG.EXE (its own COM1 driver, no FUJINET.SYS)" % label)
-    q = Qemu(tmp, make_floppy(tmp, tag + "-serial.img", "FUJIBLOG.EXE", False, mt, dos33), fn.port, tag + "-serial")
+    q = Qemu(tmp, make_floppy(tmp, tag + "-serial.img", ["FUJIBLOG.EXE"], False, mt, dos33), fn.port, tag + "-serial")
     held.append(q)
     check(q, PROMPT, 60)
     dos_only = dos_free(q, has_chkdsk)
@@ -598,6 +615,25 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     fujinet_stopped(q, fn, STOPPED_LIMIT_SERIAL)
     menu(q, "q")
     check(q, PROMPT)
+
+    print("%s: FUJIBLOG.EXE with nothing on COM1" % label)
+    fn.stop()
+    dos(q, "CLS")
+    mode_before = q.byte(0x449)
+    start = time.time()
+    dos(q, "FUJIBLOG", None)
+    try:
+        q.wait_for("1-8 / Q", NO_FUJINET_START_LIMIT)
+    except AssertionError:
+        q.wait_for("1-8 / Q", 300)
+        raise AssertionError("main menu after %.0f s, not within %d s" % (time.time() - start, NO_FUJINET_START_LIMIT))
+    print("  ok: main menu in %.1f s" % (time.time() - start))
+    check(q, "fujiblogger.example.com")              # the default URL: nothing read
+    q.type("q")
+    check(q, PROMPT)
+    mode_after = q.byte(0x449)
+    assert mode_after == mode_before, "video mode %02X before, %02X after" % (mode_before, mode_after)
+    print("  ok: Q quits, video mode %02Xh before and after" % mode_after)
     q.stop()
 
     print("%s: memory (ideal: DOS, driver and program within 256 KB)" % label)

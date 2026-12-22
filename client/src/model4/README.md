@@ -50,7 +50,7 @@ a key while it is held down.
 ## The code
 
 The menus, the post viewer, the editor and the settings are in `src/shared/` (`app.c`, `doc.c`, `editor.c`,
-`settings.c`), shared with the other machines. They see the 4 through `src/model4/platform.h`: the 80x24
+`settings.c`), shared with the MS-DOS client (`src/msdos/README.md`) and any other machine. They see the 4 through `src/model4/platform.h`: the 80x24
 layout, logical keys (`K_BACK` is BREAK, `K_SAVE` F1, and so on) and their names for key help, the
 keyboard poll and the character mapping (`plat.c`), and nio-config's console and widgets. `ui.c` draws
 the frame and holds the editor's help screen.

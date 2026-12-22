@@ -17,6 +17,13 @@ fujiblogger/   (repo: fuji-blog)
 │       ├── network.c        # FujiNet HTTP transport
 │       ├── api.c            # Server API communication layer
 │       └── qrcode.c         # QR encoder + lo-res renderer (API key handoff)
+│   ├── src/shared/          # Machine-independent app for Model 4 and MS-DOS: app.c (menus), doc, editor,
+│   │                        #   settings, nio_net.c, net.h, ui.h (each machine has a platform.h)
+│   ├── src/model4/          # TRS-80 Model 4/4P platform code (make model4; see its README.md)
+│   ├── src/msdos/           # MS-DOS platform code (make msdos; see its README.md): FUJIBLOG.EXE
+│   │                        #   (direct COM port), FUJIBLF5.EXE (via fujinet-nio's FUJINET.SYS, INT F5h)
+│   ├── support/{model4,msdos}/  # build.sh and the MAME / QEMU smoke tests
+│   └── tests/host/          # gcc host tests of the shared and DOS code (make -C client/tests/host)
 │
 └── server/                  # Python FastAPI + React server
     ├── pyproject.toml       # uv project config and Python dependencies
@@ -94,6 +101,14 @@ fujiblogger/   (repo: fuji-blog)
 3. **Configure FujiNet library** (if needed):
    - Set `FUJINET_LIB` in `client/Makefile` to a version number, local path, or git URL
    - Example: `FUJINET_LIB = 4.7.6` or `FUJINET_LIB = /path/to/fujinet-lib`
+
+### MS-DOS Client Build
+
+From `client/`: `make msdos [BAUD=19200]` writes `r2r/msdos/FUJIBLOG.EXE` (drives COM1, or COM2 with
+`/COM2`, at BAUD 8N1; the FujiNet's serial settings must match), `FUJIBLF5.EXE` (through fujinet-nio's
+FUJINET.SYS) and `fujiblog-360k.img` / `fujiblog-720k.img`. Needs Open Watcom (`WATCOM=`, default
+`/opt/watcom`) and mtools. `make msdos-smoke` boots MS-DOS 6.22 and 3.30a in QEMU against a local server and
+the POSIX fujinet-nio. Host tests: `make -C client/tests/host`. See `client/src/msdos/README.md`.
 
 ## API Specification
 

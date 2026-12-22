@@ -9,11 +9,15 @@ publishing and deleting it, stats, Network Status (ping and key), quit, and that
 the saved settings back. And for DOS: the CP437 frame, Ctrl+C and Ctrl+Break at the main menu, the
 video mode put back on quit, and Network Status with the FujiNet stopped. Then FUJIBLOG.EXE (its own
 COM1 driver) lists the posts on a second copy of the floppy with no FUJINET.SYS in CONFIG.SYS.
-Finally the memory each EXE needs, with DOS (and the driver) as CHKDSK reports it.
+Then the memory each EXE needs, with DOS (and the driver) as CHKDSK reports it. All of it on MS-DOS 6.22,
+then again on MS-DOS 3.30a (a copy of its 360K startup disk, made room on, with FUJINET.SYS from the
+6.22 floppy), each with a FujiNet of its own.
 
 Run by `make msdos-smoke` from client/. Needs qemu-system-i386, uv, mtools and:
   DOS_FLOPPY  an MS-DOS 6.22 1.44 MB boot floppy whose CONFIG.SYS loads FUJINET.SYS on COM1
               (default ~/dev/fujinet-nio-workspace/build/msdos622-fujinet-boot.img; only copied)
+  DOS33_FLOPPY  MS-DOS 3.30a's startup disk (default the AT&T OEM disk 1 of 4 in ~/Downloads; CHKDSK.COM
+              comes from disk 2 beside it if there); only copied, and without it 3.30a is not run
   NIO_BIN     default ~/dev/fujinet-nio-workspace/repos/fujinet-nio/build/fujibus-tcp-debug/fujinet-nio
 Exits 77 ("skipped") when one is missing, non-zero on the first failed check."""
 import json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request
@@ -24,6 +28,10 @@ SERVER = os.path.join(CLIENT, "..", "server")
 OUT = os.path.join(CLIENT, "r2r", "msdos")
 WS = os.path.expanduser(os.environ.get("NIO_WORKSPACE", "~/dev/fujinet-nio-workspace"))
 FLOPPY = os.path.expanduser(os.environ.get("DOS_FLOPPY", os.path.join(WS, "build", "msdos622-fujinet-boot.img")))
+# MS-DOS 3.30a (AT&T OEM), disk 1 of 4, a bootable 360K disk; CHKDSK.COM is on disk 2. Only copied.
+DOS33_DIR = "~/Downloads/Microsoft MS-DOS 3.30a [ATT OEM r1.01] (5.25-360k)"
+DOS33 = os.path.expanduser(os.environ.get("DOS33_FLOPPY", os.path.join(DOS33_DIR, "a6_d330a.img")))
+DOS33_CHKDSK = os.path.join(os.path.dirname(DOS33), "a6_d330b.img")
 NIO = os.path.expanduser(os.environ.get("NIO_BIN", os.path.join(WS, "repos", "fujinet-nio", "build",
                                                                 "fujibus-tcp-debug", "fujinet-nio")))
 QEMU = "qemu-system-i386"
@@ -82,13 +90,13 @@ class FujiNet:
     """fujinet-nio in a run directory of its own (its appkeys in <run>/fujinet-data), listening for
     QEMU's COM1 on a TCP port, as fujinet-qemu-msdos's run-qemu-nio starts it"""
 
-    def __init__(self, tmp):
-        self.run = os.path.join(tmp, "fujinet")
+    def __init__(self, tmp, tag):
+        self.run = os.path.join(tmp, tag + "-fujinet")
         self.port = free_port()
         os.makedirs(os.path.join(self.run, "fujinet-data"))
         with open(os.path.join(self.run, "fujinet-data", "fujinet.yaml"), "w") as f:
             f.write('channel:\n  tcp_host: "127.0.0.1"\n  tcp_port: %d\n' % self.port)
-        self.log = open(os.path.join(tmp, "fujinet.log"), "a")
+        self.log = open(os.path.join(tmp, tag + "-fujinet.log"), "a")
         self.proc = None
 
     def start(self):
@@ -280,27 +288,56 @@ def fujinet_stopped(q, fn, limit=STOPPED_LIMIT):
     time.sleep(3)                                     # QEMU connects again within a second
 
 
-def make_floppy(tmp, name, exe, driver, mt):
-    """A copy of DOS_FLOPPY with exe on it, and with or without FUJINET.SYS in CONFIG.SYS"""
+# Not needed to boot MS-DOS 3.30a: deleted from its copy to make room
+DOS33_DROP = ["EGA.CPI", "4201.CPI", "5202.CPI", "FDISK.COM", "SELECT.COM", "REPLACE.EXE", "XCOPY.EXE",
+              "PRINTER.SYS", "DISPLAY.SYS", "KEYBOARD.SYS", "KEYB.COM", "COUNTRY.SYS", "NLSFUNC.EXE"]
+
+
+def mtools(mt, tool, *args):
+    return subprocess.run([mt[tool]] + list(args), check=True, capture_output=True).stdout
+
+
+def make_floppy(tmp, name, exe, driver, mt, dos33=False):
+    """A copy of DOS_FLOPPY (or of DOS33_FLOPPY, made room on) with exe on it, and with or without
+    FUJINET.SYS in CONFIG.SYS"""
     img = os.path.join(tmp, name)
-    shutil.copyfile(FLOPPY, img)
-    subprocess.run([mt["mcopy"], "-i", img, os.path.join(OUT, exe), "::" + exe], check=True)
+    cfg = mtools(mt, "mtype", "-i", FLOPPY, "::CONFIG.SYS").split(b"\r\n")
+    device = [l for l in cfg if b"FUJINET.SYS" in l.upper()]
+    if dos33:
+        shutil.copyfile(DOS33, img)
+        mtools(mt, "mdel", "-i", img, *["::" + f for f in DOS33_DROP])
+        if os.path.isfile(DOS33_CHKDSK):                 # for the memory figure (disk 2 of 4)
+            chkdsk = os.path.join(tmp, "CHKDSK.COM")
+            mtools(mt, "mcopy", "-o", "-i", DOS33_CHKDSK, "::CHKDSK.COM", chkdsk)
+            mtools(mt, "mcopy", "-i", img, chkdsk, "::CHKDSK.COM")
+        drv = os.path.join(tmp, "FUJINET.SYS")       # the driver from the 6.22 floppy
+        mtools(mt, "mcopy", "-o", "-i", FLOPPY, "::FUJINET.SYS", drv)
+        mtools(mt, "mcopy", "-i", img, drv, "::FUJINET.SYS")
+        cfg = [b"FILES=20"] + device
+        with open(os.path.join(tmp, "AUTOEXEC.BAT"), "wb") as f:     # no date and time questions
+            f.write(b"PROMPT $P$G\r\n")
+        mtools(mt, "mcopy", "-o", "-i", img, os.path.join(tmp, "AUTOEXEC.BAT"), "::AUTOEXEC.BAT")
+    else:
+        shutil.copyfile(FLOPPY, img)
     if not driver:
-        cfg = subprocess.run([mt["mtype"], "-i", img, "::CONFIG.SYS"], check=True, capture_output=True).stdout
-        lines = [l for l in cfg.split(b"\r\n") if b"FUJINET.SYS" not in l.upper()]
-        path = os.path.join(tmp, "CONFIG.SYS")
-        with open(path, "wb") as f:
-            f.write(b"\r\n".join(lines))
-        subprocess.run([mt["mcopy"], "-o", "-i", img, path, "::CONFIG.SYS"], check=True)
+        cfg = [l for l in cfg if l not in device]
+    path = os.path.join(tmp, "CONFIG.SYS")
+    with open(path, "wb") as f:
+        f.write(b"\r\n".join(cfg) + b"\r\n")
+    mtools(mt, "mcopy", "-o", "-i", img, path, "::CONFIG.SYS")
+    mtools(mt, "mcopy", "-i", img, os.path.join(OUT, exe), "::" + exe)
     return img
 
 
-def dos_free(q):
-    """Conventional memory as CHKDSK reports it, (total, free) in bytes (the floppy has no MEM)"""
+def dos_free(q, has_chkdsk=True):
+    """Conventional memory as CHKDSK reports it, (total, free) in bytes (neither floppy has MEM), or
+    None without CHKDSK"""
+    if not has_chkdsk:
+        return None
     dos(q, "CLS")
     dos(q, "CHKDSK", "bytes free")
     q.wait_for(PROMPT)
-    m = re.search(r"([\d,]+) total bytes memory\s+([\d,]+) bytes free", " ".join(q.screen().split()))
+    m = re.search(r"([\d,]+) (?:total bytes|bytes total) memory\s+([\d,]+) bytes free", " ".join(q.screen().split()))
     assert m, q.screen()
     return [int(g.replace(",", "")) for g in m.groups()]
 
@@ -312,13 +349,266 @@ def memreq(exe):
     return out, kb
 
 
+def run_dos(tmp, base, mt, held, label, tag, dos33=False):
+    """The checks on one DOS: everything with FUJIBLF5.EXE, then FUJIBLOG.EXE on a copy with no
+    FUJINET.SYS. A FujiNet of its own (empty appkeys); the server's posts are as seeded, before and after."""
+    has_chkdsk = not dos33 or os.path.isfile(DOS33_CHKDSK)
+    fn = FujiNet(tmp, tag)
+    held.append(fn)
+    fn.start()
+    q = Qemu(tmp, make_floppy(tmp, tag + "-f5.img", "FUJIBLF5.EXE", True, mt, dos33), fn.port, tag + "-f5")
+    held.append(q)
+    check(q, PROMPT, 60)
+    dos_f5 = dos_free(q, has_chkdsk)
+    q.type("REM")                                     # ctrl-pause is Ctrl+Break: DOS cancels the line
+    q.key("ctrl-pause")
+    check(q, "REM^C")
+    dos(q, "CLS")
+    mode_before = q.byte(0x449)
+
+    print("%s: first start (FUJIBLF5.EXE, FUJINET.SYS)" % label)
+    dos(q, "FUJIBLF5", None)
+    check(q, "MAIN MENU")
+    check(q, "fujiblogger.example.com")              # nothing saved yet: the default URL
+    assert q.vram()[0] == 0xC9, q.screen()
+    print("  ok: row 0 col 0 is C9 (the CP437 frame)")
+
+    print("Ctrl+C and Ctrl+Break at the main menu")
+    q.key("ctrl-c")
+    q.key("ctrl-pause")
+    time.sleep(2)
+    check(q, "1-8 / Q")
+    check(q, "MAIN MENU")
+    assert PROMPT not in q.screen(), q.screen()
+
+    print("configuration")
+    menu(q, "8")
+    check(q, "CONFIGURATION")
+    q.key("ret")
+    check(q, "Ctrl+Y: clear")
+    q.key("ctrl-y")                                   # clear the field
+    q.type(base + "\n")
+    check(q, "Saved.")
+    q.key("spc")
+
+    print("no API key yet: the server refuses the post list")
+    check(q, "Up/Down: choose")
+    q.key("esc")
+    check(q, "MAIN MENU")
+    menu(q, "1")
+    check(q, "Could not load posts: check the API key")
+    q.key("spc")
+    check(q, "MAIN MENU")
+    menu(q, "8")
+    check(q, "CONFIGURATION")
+    q.key("down")
+    q.key("ret")
+    check(q, "Ctrl+Y: clear")
+    q.type(KEY + "\n")
+    check(q, "Saved.")
+    q.key("spc")
+    check(q, "Up/Down: choose")
+    q.key("esc")
+    check(q, "Server:")
+    check(q, base)
+
+    print("post list")
+    menu(q, "1")
+    check(q, "2 posts")
+    check(q, "* Hello from an MS-DOS PC")
+    check(q, "  A draft")
+    assert q.vram()[0] == 0xC9, q.screen()
+    print("  ok: row 0 col 0 of the list is C9")
+
+    print("view post")
+    q.key("down")                                     # newest first: the draft, then the long post
+    q.key("ret")
+    check(q, "VIEW POST")
+    check(q, "Line 01: caf\u00e9 au lait on an MS-DOS PC.")   # é is CP437 82h
+    check(q, "Lines 1-18 of")
+    for _ in range(3):
+        q.key("pgdn", 0.5)
+    check(q, "THE END")
+    rows = q.rows()
+    screen = "\n".join(rows)
+    assert "Lines 23-40 of 40" in screen, screen      # 30 lines, the wrapped paragraph and THE END
+    assert inner(rows[15]).startswith("word000 ") and inner(rows[19]).strip() == "word036 word037 word038 word039", screen
+    q.key("esc")
+    check(q, "Enter: read")
+    q.key("esc")
+
+    print("new post")
+    menu(q, "2")
+    check(q, "NEW POST")
+    check(q, "Enter: next")
+    q.type("From DOS\n")
+    q.type("retro\n")
+    check(q, "F2: save")
+    q.type("# From DOS\n\n")
+    check(q, "# From DOS")
+    para = ""
+    for i in range(1, 23):                            # 660 characters: two /append requests
+        part = "Typed on an MS-DOS PC, part %02d. " % i
+        para += part
+        q.type(part)
+        if i % 2 == 0:
+            check(q, "part %02d." % i, 60)
+    q.type("\nTeh end.")
+    check_row(q, "Teh end.")
+    for _ in range(5):                                # back to just after "Teh"
+        q.key("left")
+    q.key("backspace")                                # delete back twice: "T end."
+    q.key("backspace")
+    check_row(q, "T end.")
+    q.type("he")                                      # "The end."
+    check_row(q, "The end.")
+    q.key("home")                                     # start of the line, then Del: "he end."
+    q.key("delete")
+    check_row(q, "he end.")
+    q.type("T")
+    check_row(q, "The end.")
+    q.key("f2")
+    check(q, "Saved as a draft", 120)
+    q.key("ret")
+    check(q, "MAIN MENU")
+    expected = "# From DOS\n\n" + para + "\nThe end."
+
+    def server_post(title):
+        posts = json.loads(urllib.request.urlopen(base + "/api/posts/summaries?key=" + KEY).read())
+        found = [p for p in posts if p["title"] == title]
+        return found[0] if found else None
+
+    mine = server_post("From DOS")
+    assert mine and not mine["published"], mine
+    got = urllib.request.urlopen(base + "/api/posts/%s/body" % mine["id"]).read().decode()
+    assert got == expected, (got, expected)
+    print("  ok: the server has the post as typed (%d bytes)" % len(got))
+
+    def selected_row(text, timeout=30):
+        end = time.time() + timeout
+        while time.time() < end:
+            # the list marks the selected row with CP437 10h
+            rows = [inner(r) for r in q.rows() if inner(r).startswith("\x10")]
+            if rows and text in rows[0]:
+                return
+            time.sleep(0.3)
+        raise AssertionError("the selected post is not %r; screen was:\n%s" % (text, q.screen()))
+
+    print("edit post")
+    menu(q, "3")
+    check(q, "Enter: edit")
+    selected_row("From DOS")                          # the newest post is first
+    q.key("ret")
+    check(q, "EDIT POST")
+    check(q, "Esc: cancel")                           # the form, once the post has loaded
+    q.type(" (edited)\n")                             # added to the end of the title
+    q.key("ret")                                      # the category as it was
+    check(q, "F2: save")
+    q.type("Edited. ")                                # at the start of the text
+    check(q, "Edited. # From DOS")
+    q.key("f2")
+    check(q, "Saved. Press any key", 120)
+    q.key("spc")
+    check(q, "From DOS (edited)")
+    post = server_post("From DOS (edited)")
+    assert post, "the edited title is not on the server"
+    got = urllib.request.urlopen(base + "/api/posts/%s/body" % post["id"]).read().decode()
+    assert got == "Edited. " + expected, got
+    print("  ok: the server has the edited title and text")
+
+    print("publish")
+    check(q, "Enter: edit")
+    selected_row("From DOS (edited)")
+    q.type("p")
+    check(q, "Published.")
+    selected_row("* From DOS (edited)")
+    assert server_post("From DOS (edited)")["published"], "not published on the server"
+    print("  ok: published on the server")
+
+    print("delete")
+    q.type("d")
+    check(q, "Y/N")
+    q.type("y")
+    check(q, "2 posts")
+    assert server_post("From DOS (edited)") is None, "still on the server"
+    print("  ok: gone from the server")
+    q.key("esc")
+
+    print("stats")
+    menu(q, "6")
+    check(q, "Posts: 2   Categories: 1")
+    check(q, "retro")
+    check(q, "Posts in")
+    q.key("esc")
+    check(q, "MAIN MENU")
+
+    print("network status")
+    menu(q, "7")
+    check(q, "T: test the server")                    # the footer, drawn last
+    q.type("t")
+    check(q, "accepted")
+    assert "GET /api/ping ... OK" in q.screen(), q.screen()
+    q.key("spc")
+    check(q, "T: test the server")
+    q.key("esc")
+    check(q, "MAIN MENU")
+
+    print("quit and start again: settings come back from the FujiNet")
+    menu(q, "q")
+    check(q, PROMPT)
+    mode_after = q.byte(0x449)
+    assert mode_after == mode_before, "video mode %02X before, %02X after" % (mode_before, mode_after)
+    print("  ok: video mode %02Xh before and after" % mode_after)
+    dos(q, "FUJIBLF5", None)
+    check(q, "MAIN MENU")
+    check(q, base)
+    menu(q, "1")
+    check(q, "* Hello from an MS-DOS PC")
+    q.key("esc")
+    fujinet_stopped(q, fn)
+    menu(q, "q")
+    check(q, PROMPT)
+    q.stop()
+
+    print("%s: FUJIBLOG.EXE (its own COM1 driver, no FUJINET.SYS)" % label)
+    q = Qemu(tmp, make_floppy(tmp, tag + "-serial.img", "FUJIBLOG.EXE", False, mt, dos33), fn.port, tag + "-serial")
+    held.append(q)
+    check(q, PROMPT, 60)
+    dos_only = dos_free(q, has_chkdsk)
+    dos(q, "CLS")
+    dos(q, "FUJIBLOG", None)
+    check(q, "MAIN MENU")
+    check(q, base)                                    # the settings saved through FUJINET.SYS
+    menu(q, "1")
+    check(q, "2 posts")
+    check(q, "* Hello from an MS-DOS PC")
+    q.key("esc")
+    fujinet_stopped(q, fn)
+    menu(q, "q")
+    check(q, PROMPT)
+    q.stop()
+
+    print("%s: memory (ideal: DOS, driver and program within 256 KB)" % label)
+    for exe, free, what in (("FUJIBLF5.EXE", dos_f5, label + " + FUJINET.SYS"),
+                            ("FUJIBLOG.EXE", dos_only, label)):
+        line, kb = memreq(exe)
+        print("  %s: %s" % (exe, line))
+        if not free:
+            print("  %s: no CHKDSK on the disk: DOS's own share not measured" % exe)
+            continue
+        taken = (free[0] - free[1]) / 1024
+        print("  %s: %s takes %.1f KB (CHKDSK: %d of %d bytes free); with %s %.1f KB of 256 KB"
+              % (exe, what, taken, free[1], free[0], exe, taken + kb))
+    fn.stop()
+
+
 def skip(why):
     print("skipped:", why)
     return 77
 
 
 def main():
-    mt = {n: tool(n) for n in ("mcopy", "mtype")}
+    mt = {n: tool(n) for n in ("mcopy", "mtype", "mdel")}
     if not os.path.isfile(FLOPPY):
         return skip("DOS_FLOPPY %s not found (an MS-DOS 6.22 boot floppy loading FUJINET.SYS)" % FLOPPY)
     if not os.access(NIO, os.X_OK):
@@ -326,14 +616,14 @@ def main():
     if not tool(QEMU):
         return skip(QEMU + " not found")
     if not all(mt.values()):
-        return skip("mtools (mcopy, mtype) not found")
+        return skip("mtools (mcopy, mtype, mdel) not found")
 
     tmp = tempfile.mkdtemp(prefix="fbdos-smoke-")
     port = free_port()
     base = "http://127.0.0.1:%d" % port
     env = dict(os.environ, API_KEY=KEY, JWT_SECRET=secrets.token_hex(32), DATA_DIR=os.path.join(tmp, "data"),
                API_KEY_PATH=os.path.join(tmp, "apikey"))
-    procs, q, fn = [], None, None
+    procs, held = [], []
     try:
         slog = open(os.path.join(tmp, "server.log"), "w")
         procs.append(subprocess.Popen(["uv", "run", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
@@ -342,248 +632,11 @@ def main():
         put_post(base, "Hello from an MS-DOS PC", True, LONG_BODY)
         put_post(base, "A draft", False)
 
-        fn = FujiNet(tmp)
-        fn.start()
-        q = Qemu(tmp, make_floppy(tmp, "f5.img", "FUJIBLF5.EXE", True, mt), fn.port, "f5")
-        check(q, PROMPT, 60)
-        dos_f5 = dos_free(q)
-        q.type("REM")                                     # ctrl-pause is Ctrl+Break: DOS cancels the line
-        q.key("ctrl-pause")
-        check(q, "REM^C")
-        dos(q, "CLS")
-        mode_before = q.byte(0x449)
-
-        print("first start (FUJIBLF5.EXE, FUJINET.SYS)")
-        dos(q, "FUJIBLF5", None)
-        check(q, "MAIN MENU")
-        check(q, "fujiblogger.example.com")              # nothing saved yet: the default URL
-        assert q.vram()[0] == 0xC9, q.screen()
-        print("  ok: row 0 col 0 is C9 (the CP437 frame)")
-
-        print("Ctrl+C and Ctrl+Break at the main menu")
-        q.key("ctrl-c")
-        q.key("ctrl-pause")
-        time.sleep(2)
-        check(q, "1-8 / Q")
-        check(q, "MAIN MENU")
-        assert PROMPT not in q.screen(), q.screen()
-
-        print("configuration")
-        menu(q, "8")
-        check(q, "CONFIGURATION")
-        q.key("ret")
-        check(q, "Ctrl+Y: clear")
-        q.key("ctrl-y")                                   # clear the field
-        q.type(base + "\n")
-        check(q, "Saved.")
-        q.key("spc")
-
-        print("no API key yet: the server refuses the post list")
-        check(q, "Up/Down: choose")
-        q.key("esc")
-        check(q, "MAIN MENU")
-        menu(q, "1")
-        check(q, "Could not load posts: check the API key")
-        q.key("spc")
-        check(q, "MAIN MENU")
-        menu(q, "8")
-        check(q, "CONFIGURATION")
-        q.key("down")
-        q.key("ret")
-        check(q, "Ctrl+Y: clear")
-        q.type(KEY + "\n")
-        check(q, "Saved.")
-        q.key("spc")
-        check(q, "Up/Down: choose")
-        q.key("esc")
-        check(q, "Server:")
-        check(q, base)
-
-        print("post list")
-        menu(q, "1")
-        check(q, "2 posts")
-        check(q, "* Hello from an MS-DOS PC")
-        check(q, "  A draft")
-        assert q.vram()[0] == 0xC9, q.screen()
-        print("  ok: row 0 col 0 of the list is C9")
-
-        print("view post")
-        q.key("down")                                     # newest first: the draft, then the long post
-        q.key("ret")
-        check(q, "VIEW POST")
-        check(q, "Line 01: caf\u00e9 au lait on an MS-DOS PC.")   # é is CP437 82h
-        check(q, "Lines 1-18 of")
-        for _ in range(3):
-            q.key("pgdn", 0.5)
-        check(q, "THE END")
-        rows = q.rows()
-        screen = "\n".join(rows)
-        assert "Lines 23-40 of 40" in screen, screen      # 30 lines, the wrapped paragraph and THE END
-        assert inner(rows[15]).startswith("word000 ") and inner(rows[19]).strip() == "word036 word037 word038 word039", screen
-        q.key("esc")
-        check(q, "Enter: read")
-        q.key("esc")
-
-        print("new post")
-        menu(q, "2")
-        check(q, "NEW POST")
-        check(q, "Enter: next")
-        q.type("From DOS\n")
-        q.type("retro\n")
-        check(q, "F2: save")
-        q.type("# From DOS\n\n")
-        check(q, "# From DOS")
-        para = ""
-        for i in range(1, 23):                            # 660 characters: two /append requests
-            part = "Typed on an MS-DOS PC, part %02d. " % i
-            para += part
-            q.type(part)
-            if i % 2 == 0:
-                check(q, "part %02d." % i, 60)
-        q.type("\nTeh end.")
-        check_row(q, "Teh end.")
-        for _ in range(5):                                # back to just after "Teh"
-            q.key("left")
-        q.key("backspace")                                # delete back twice: "T end."
-        q.key("backspace")
-        check_row(q, "T end.")
-        q.type("he")                                      # "The end."
-        check_row(q, "The end.")
-        q.key("home")                                     # start of the line, then Del: "he end."
-        q.key("delete")
-        check_row(q, "he end.")
-        q.type("T")
-        check_row(q, "The end.")
-        q.key("f2")
-        check(q, "Saved as a draft", 120)
-        q.key("ret")
-        check(q, "MAIN MENU")
-        expected = "# From DOS\n\n" + para + "\nThe end."
-
-        def server_post(title):
-            posts = json.loads(urllib.request.urlopen(base + "/api/posts/summaries?key=" + KEY).read())
-            found = [p for p in posts if p["title"] == title]
-            return found[0] if found else None
-
-        mine = server_post("From DOS")
-        assert mine and not mine["published"], mine
-        got = urllib.request.urlopen(base + "/api/posts/%s/body" % mine["id"]).read().decode()
-        assert got == expected, (got, expected)
-        print("  ok: the server has the post as typed (%d bytes)" % len(got))
-
-        def selected_row(text, timeout=30):
-            end = time.time() + timeout
-            while time.time() < end:
-                # the list marks the selected row with CP437 10h
-                rows = [inner(r) for r in q.rows() if inner(r).startswith("\x10")]
-                if rows and text in rows[0]:
-                    return
-                time.sleep(0.3)
-            raise AssertionError("the selected post is not %r; screen was:\n%s" % (text, q.screen()))
-
-        print("edit post")
-        menu(q, "3")
-        check(q, "Enter: edit")
-        selected_row("From DOS")                          # the newest post is first
-        q.key("ret")
-        check(q, "EDIT POST")
-        check(q, "Esc: cancel")                           # the form, once the post has loaded
-        q.type(" (edited)\n")                             # added to the end of the title
-        q.key("ret")                                      # the category as it was
-        check(q, "F2: save")
-        q.type("Edited. ")                                # at the start of the text
-        check(q, "Edited. # From DOS")
-        q.key("f2")
-        check(q, "Saved. Press any key", 120)
-        q.key("spc")
-        check(q, "From DOS (edited)")
-        post = server_post("From DOS (edited)")
-        assert post, "the edited title is not on the server"
-        got = urllib.request.urlopen(base + "/api/posts/%s/body" % post["id"]).read().decode()
-        assert got == "Edited. " + expected, got
-        print("  ok: the server has the edited title and text")
-
-        print("publish")
-        check(q, "Enter: edit")
-        selected_row("From DOS (edited)")
-        q.type("p")
-        check(q, "Published.")
-        selected_row("* From DOS (edited)")
-        assert server_post("From DOS (edited)")["published"], "not published on the server"
-        print("  ok: published on the server")
-
-        print("delete")
-        q.type("d")
-        check(q, "Y/N")
-        q.type("y")
-        check(q, "2 posts")
-        assert server_post("From DOS (edited)") is None, "still on the server"
-        print("  ok: gone from the server")
-        q.key("esc")
-
-        print("stats")
-        menu(q, "6")
-        check(q, "Posts: 2   Categories: 1")
-        check(q, "retro")
-        check(q, "Posts in")
-        q.key("esc")
-        check(q, "MAIN MENU")
-
-        print("network status")
-        menu(q, "7")
-        check(q, "T: test the server")                    # the footer, drawn last
-        q.type("t")
-        check(q, "accepted")
-        assert "GET /api/ping ... OK" in q.screen(), q.screen()
-        q.key("spc")
-        check(q, "T: test the server")
-        q.key("esc")
-        check(q, "MAIN MENU")
-
-        print("quit and start again: settings come back from the FujiNet")
-        menu(q, "q")
-        check(q, PROMPT)
-        mode_after = q.byte(0x449)
-        assert mode_after == mode_before, "video mode %02X before, %02X after" % (mode_before, mode_after)
-        print("  ok: video mode %02Xh before and after" % mode_after)
-        dos(q, "FUJIBLF5", None)
-        check(q, "MAIN MENU")
-        check(q, base)
-        menu(q, "1")
-        check(q, "* Hello from an MS-DOS PC")
-        q.key("esc")
-        fujinet_stopped(q, fn)
-        menu(q, "q")
-        check(q, PROMPT)
-        q.stop()
-        q = None
-
-        print("FUJIBLOG.EXE (its own COM1 driver, no FUJINET.SYS)")
-        q = Qemu(tmp, make_floppy(tmp, "serial.img", "FUJIBLOG.EXE", False, mt), fn.port, "serial")
-        check(q, PROMPT, 60)
-        dos_only = dos_free(q)
-        dos(q, "CLS")
-        dos(q, "FUJIBLOG", None)
-        check(q, "MAIN MENU")
-        check(q, base)                                    # the settings saved through FUJINET.SYS
-        menu(q, "1")
-        check(q, "2 posts")
-        check(q, "* Hello from an MS-DOS PC")
-        q.key("esc")
-        fujinet_stopped(q, fn)
-        menu(q, "q")
-        check(q, PROMPT)
-        q.stop()
-        q = None
-
-        print("memory (ideal: DOS, driver and program within 256 KB)")
-        for exe, free, what in (("FUJIBLF5.EXE", dos_f5, "DOS 6.22 + FUJINET.SYS"),
-                                ("FUJIBLOG.EXE", dos_only, "DOS 6.22")):
-            line, kb = memreq(exe)
-            taken = (free[0] - free[1]) / 1024
-            print("  %s: %s" % (exe, line))
-            print("  %s: %s takes %.1f KB (CHKDSK: %d of %d bytes free); with %s %.1f KB of 256 KB"
-                  % (exe, what, taken, free[1], free[0], exe, taken + kb))
+        run_dos(tmp, base, mt, held, "MS-DOS 6.22", "dos622")
+        if os.path.isfile(DOS33):
+            run_dos(tmp, base, mt, held, "MS-DOS 3.30a", "dos330", dos33=True)
+        else:
+            print("MS-DOS 3.30a not run: DOS33_FLOPPY %s not found" % DOS33)
         print("SMOKE OK")
         return 0
     except Exception as e:
@@ -594,10 +647,8 @@ def main():
         tmp = None
         return 1
     finally:
-        if q:
-            q.stop()
-        if fn:
-            fn.stop()
+        for h in reversed(held):                         # QEMUs, then FujiNets
+            h.stop()
         for p in procs:
             p.terminate()
         if tmp:

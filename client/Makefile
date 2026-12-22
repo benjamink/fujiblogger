@@ -120,7 +120,7 @@ model4-smoke: model4
 msdos:
 	BAUD=$(or $(BAUD),19200) ./support/msdos/build.sh
 
-# Drives both EXEs in QEMU (MS-DOS 6.22 floppy, DOS_FLOPPY=) against a local server and the
+# Drives both EXEs in QEMU (MS-DOS 6.22 floppy, DOS_FLOPPY=; and 3.30a, DOS33_FLOPPY=) against a local server and the
 # POSIX fujinet-nio (NIO_BIN=); exits 77 when one is missing (support/msdos/qemu_smoke.py)
 msdos-smoke: msdos
 	python3 support/msdos/qemu_smoke.py

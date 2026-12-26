@@ -3,14 +3,21 @@
  *
  * Two builds of the same sources (support/msdos/build.sh):
  *   FUJIBLOG.EXE  fujinet-nio-lib's msdos-serial: the program drives the COM port itself
- *   FUJIBLF5.EXE  -DFB_F5, its msdos-f5: requests go through FUJINET.SYS (NIO) on INT F5h */
+ *   FUJIBLF5.EXE  -DFB_F5, its msdos-f5: requests go through FUJINET.SYS (NIO) on INT F5h
+ * and with FUJINET=fujinet a third, for fujinet-firmware:
+ *   FUJIBLOG.EXE  -DFB_FUJINET, fujinet-lib: requests go through its FUJINET.SYS on INT F5h
+ *                 (net_init and the rest of net.h are in fujinet/net.c) */
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
 #include <dos.h>
+#ifdef FB_FUJINET
+#include "fujinet/driver.h"
+#else
 #include "fujinet-nio.h"
 #include "fn_msdos.h"
+#endif
 #include "app.h"
 #include "net.h"
 #include "platform.h"
@@ -18,7 +25,10 @@
 
 #ifdef FB_F5
 #define USAGE "Usage: FUJIBLF5 [/M] [/C] [/S]\r\n"
+#elif defined(FB_FUJINET)
+#define USAGE "Usage: FUJIBLOG [/M] [/C] [/S]\r\n"
 #else
+#define SERIAL          /* the program drives the COM port itself */
 #define USAGE "Usage: FUJIBLOG [/M] [/C] [/S] [/COM2]\r\n"
 #endif
 
@@ -38,7 +48,7 @@ static uint8_t is_switch(const char *a, const char *s)
     return !*a && !*s;
 }
 
-#ifndef FB_F5
+#ifdef SERIAL
 /* 1 when FUJINET.SYS (NIO) answers its detect call on INT F5h, as fujinet-nio-lib's msdos-f5 asks */
 static uint8_t f5_driver(void)
 {
@@ -56,10 +66,12 @@ static uint8_t f5_driver(void)
 }
 #endif
 
+#ifndef FB_FUJINET
 void net_init(void)
 {
     fn_init();          /* the COM port, or FUJINET.SYS; fn_raw_call() tries again if this fails */
 }
+#endif
 
 int main(int argc, char **argv)
 {
@@ -73,7 +85,7 @@ int main(int argc, char **argv)
             force = 'C';
         else if (is_switch(argv[i], "S"))
             snow = 1;
-#ifndef FB_F5
+#ifdef SERIAL
         else if (is_switch(argv[i], "COM2"))
             fn_msdos_serial_set_com(2);
 #endif
@@ -82,7 +94,7 @@ int main(int argc, char **argv)
                 "  /M     monochrome\r\n"
                 "  /C     colour\r\n"
                 "  /S     no snow on a CGA (slower)\r\n"
-#ifndef FB_F5
+#ifdef SERIAL
                 "  /COM2  the FujiNet is on COM2, not COM1\r\n"
 #endif
                 );
@@ -101,6 +113,17 @@ int main(int argc, char **argv)
         say("FUJINET.SYS (NIO) is not loaded. Use FUJIBLOG.EXE to talk to the FujiNet directly.\r\n");
         return 2;
     }
+#elif defined(FB_FUJINET)
+    say("Looking for the FujiNet (up to a minute if it does not answer)...\r\n");
+    switch (driver_find()) {
+    case DRIVER_NONE:
+        say("FUJINET.SYS is not loaded. Load it from CONFIG.SYS, with the FujiNet on.\r\n");
+        return 2;
+    case DRIVER_NIO:
+        say("This FUJINET.SYS is fujinet-nio's. Use fujinet-firmware's, or the FUJIBLF5.EXE made for\r\n"
+            "fujinet-nio.\r\n");
+        return 2;
+    }                   /* a FujiNet that does not answer: the menu still opens, as in the others */
 #else
     /* The driver owns the UART: both reading it would garble every exchange */
     if (f5_driver()) {

@@ -4,6 +4,9 @@ FujiBlogger for MS-DOS
 Write, edit and publish posts on a FujiBlogger server through a FujiNet.
 Needs MS-DOS 3.3 or later, an 8086 or better and 640 KB.
 
+This disk is for a fujinet-nio. A FujiNet that runs fujinet-firmware needs
+the other FujiBlogger disk.
+
 FUJIBLOG.EXE   Talks to the FujiNet itself, on COM1 (or COM2 with /COM2).
                Use it when FUJINET.SYS is not loaded (it will not start
                when it is).

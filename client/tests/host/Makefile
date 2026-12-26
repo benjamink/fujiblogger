@@ -22,9 +22,12 @@ SRCS_test_keys = $(DOS_DIR)/keys.c
 SRCS_test_glyph = $(DOS_DIR)/glyph.c
 SRCS_test_vmode = $(DOS_DIR)/vmode.c
 SRCS_test_list = $(DOS_DIR)/widgets.c
+SRCS_test_fujinet_net = $(DOS_DIR)/fujinet/net.c $(SRC_DIR)/settings.c fake/fn_lib_fake.c
 HDRS = $(wildcard $(SRC_DIR)/*.h fake/*.h $(DOS_DIR)/*.h)
 
 test_keys test_glyph test_vmode test_list: INC = -I../../src/shared -I$(DOS_DIR)
+# msdos/fujinet/net.c over a scripted fujinet-lib, whose headers are fake too
+test_fujinet_net: INC = -I../../src/shared -I$(DOS_DIR)/fujinet -Ifake/fnlib -Ifake
 # Only list_key: the drawing needs the DOS console
 test_list: CFLAGS += -DLIST_LOGIC_ONLY
 

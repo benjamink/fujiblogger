@@ -7,7 +7,15 @@ and editor as the TRS-80 Model 4P client (`src/shared/`), in an 80x25 text scree
 menu item with FUJIBLF5.EXE, and the post list with FUJIBLOG.EXE. Not yet run on real hardware (an AT&T
 6300, a PS/2 Model 30 286).**
 
-## The two programs
+There are two builds, one for each kind of FujiNet:
+
+- **fujinet-nio** (`make msdos`, the default): the two programs below.
+- **FujiNet** (`make msdos FUJINET=fujinet`): a FujiNet running fujinet-firmware's RS-232 build. One program;
+  see [FujiNet firmware](#fujinet-firmware).
+
+A program from one build does not work with the other's FujiNet or `FUJINET.SYS`.
+
+## The two programs (fujinet-nio)
 
 | Program | Talks to the FujiNet |
 |---|---|
@@ -35,6 +43,29 @@ FUJIBLOG.EXE runs the port at 8 data bits, no parity, 1 stop bit, at the speed g
 `make msdos BAUD=9600` (default 19200). **It has to match the FujiNet's serial settings.** The Model 4P
 setup uses 19200 baud 8O1 (odd parity), so a FujiNet shared with a 4P needs its settings changed, or a
 second one. FUJIBLF5.EXE uses whatever `FUJINET.SYS` was set up with.
+
+## FujiNet firmware
+
+`r2r/msdos-fujinet/FUJIBLOG.EXE` goes through the firmware's `FUJINET.SYS`
+([fujinet-msdos](https://github.com/FujiNetWIFI/fujinet-msdos)) on INT F5h, and refuses to start without it,
+or beside fujinet-nio's. There is no build that drives the COM port itself. The driver sets the port and speed
+(COM1, 115200 baud, unless its CONFIG.SYS line has `FUJI_PORT=` or `FUJI_BPS=`), so `BAUD=` and `/COM2` do not
+apply. The driver only stays loaded if a FujiNet answers while CONFIG.SYS runs.
+
+The settings are the same appkeys. The firmware keeps them on its SD card (`/FujiNet/bee50100.key` and
+`bee50101.key`), so without a card they are not saved.
+
+- With no FujiNet answering, each request takes about 45 s to fail (the driver waits 15 s, three times). Once
+  one has, nothing more is sent until the next request. At start-up the program asks once, before the splash
+  screen, and then opens the main menu.
+- The driver gives the same "error" for a FujiNet that refused and one that is not there; the program tells
+  them apart by the time it took (`driver_gave_up`).
+- `src/msdos/fujinet/net.c` is `net.h` over fujinet-lib. The firmware holds a PUT whose body was simply
+  written until the channel closes, and its reply is lost, so the body is sent in the channel's "set data" mode
+  (as `network_http_post` does). JSON values must stay under 256 bytes (`NET_JSON_MIN`).
+
+**Status: every menu item verified in QEMU, on FreeDOS built for the 8086, with fujinet-firmware's PC build
+for RS-232. Not yet run on MS-DOS, nor on real hardware.**
 
 ## Keys
 
@@ -96,7 +127,8 @@ MS-DOS, the driver and the program, as `CHKDSK` reports them in the smoke test (
 | FUJIBLF5.EXE + FUJINET.SYS | 164.3 KB | 150.5 KB |
 | FUJIBLOG.EXE | 119.5 KB | 105.4 KB |
 
-Each EXE needs about 50 KB to run (a 26 KB image and its `minalloc`).
+Each EXE needs about 50 KB to run (a 26 KB image and its `minalloc`); the FujiNet firmware's FUJIBLOG.EXE
+about 44 KB, besides that `FUJINET.SYS` (not measured under MS-DOS).
 
 ## The code
 
@@ -112,20 +144,23 @@ From `client/`:
 
     make msdos                    # r2r/msdos/FUJIBLOG.EXE and FUJIBLF5.EXE
     make msdos BAUD=9600          # FUJIBLOG.EXE at another speed
+    make msdos FUJINET=fujinet    # r2r/msdos-fujinet/FUJIBLOG.EXE, for FujiNet firmware
 
-It also writes `r2r/msdos/fujiblog-360k.img` and `fujiblog-720k.img`: FAT disks with both EXEs and
+It also writes `fujiblog-360k.img` and `fujiblog-720k.img` beside them: FAT disks with the EXEs and
 README.TXT, and no `FUJINET.SYS`.
 
 Needs Open Watcom (`/opt/watcom`, or `WATCOM=<dir>`), mtools, python3 and git. `support/msdos/build.sh`
 fetches fujinet-nio-lib at the same pinned commit as the Model 4 build into `_cache/`; `NIO_LIB=<dir>` uses a
-local checkout. The EXEs link fujinet-nio-lib, which is GPL-3.0, so they are covered by its licence.
+local checkout. With `FUJINET=fujinet` it fetches fujinet-lib instead (`FN_LIB=<dir>`). Both libraries are
+GPL-3.0, so the EXEs that link them are covered by that licence.
 FujiBlogger itself has no licence yet.
 
 ## Testing
 
     make -C tests/host            # the shared and DOS code, built with gcc
 
-The host tests need fujinet-nio-lib's headers, from a `make model4` build, or `NIO_INC=<dir>`.
+`test_fujinet_net` runs `fujinet/net.c` over a scripted fujinet-lib. The host tests need
+fujinet-nio-lib's headers, from a `make model4` build, or `NIO_INC=<dir>`.
 
     make msdos-smoke
 
@@ -139,3 +174,7 @@ list with FUJIBLOG, its "FujiNet not answering" within 20 s, and its start with 
 within 20 s, then Q); then prints the memory figures above. It exits 77 ("skipped") if
 the 6.22 floppy, `NIO_BIN`, QEMU or mtools is missing. A missing 3.30a floppy skips only the 3.30a pass
 ("MS-DOS 3.30a not run"), and the run still ends in SMOKE OK. It takes about 5 minutes.
+
+`make msdos-smoke FUJINET=fujinet` does the same with the FujiNet firmware's FUJIBLOG.EXE, fujinet-firmware's
+PC build for RS-232 (`FN_DIST`, built with `./build.sh -p RS232`) and its `FUJINET.SYS` (`FN_DRIVER`, by default
+the one in that checkout's `data/fs/msdos/autorun.img`), put on the floppy copies in place of theirs.

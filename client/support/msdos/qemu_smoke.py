@@ -16,20 +16,32 @@ Then the memory each EXE needs, with DOS (and the driver) as CHKDSK reports it. 
 then again on MS-DOS 3.30a (a copy of its 360K startup disk, made room on, with FUJINET.SYS from the
 6.22 floppy), each with a FujiNet of its own.
 
-Run by `make msdos-smoke` from client/. Needs qemu-system-i386, uv, mtools and:
+FUJINET=fujinet does the same with r2r/msdos-fujinet/FUJIBLOG.EXE, fujinet-firmware's FUJINET.SYS and its
+PC build for RS-232 in place of the fujinet-nio, but for the runs of nio's FUJIBLOG.EXE; and checks that
+the program refuses to start without the driver.
+
+Run by `make msdos-smoke [FUJINET=fujinet]` from client/. Needs qemu-system-i386, uv, mtools and:
   DOS_FLOPPY  an MS-DOS 6.22 1.44 MB boot floppy whose CONFIG.SYS loads FUJINET.SYS on COM1
               (default ~/dev/fujinet-nio-workspace/build/msdos622-fujinet-boot.img; only copied)
   DOS33_FLOPPY  MS-DOS 3.30a's startup disk (default the AT&T OEM disk 1 of 4 in ~/Downloads; CHKDSK.COM
               comes from disk 2 beside it if there); only copied, and without it 3.30a is not run
   NIO_BIN     default ~/dev/fujinet-nio-workspace/repos/fujinet-nio/build/fujibus-tcp-debug/fujinet-nio
-Exits 77 ("skipped") when the 6.22 floppy, NIO_BIN, QEMU or mtools is missing (a missing 3.30a floppy
+and with FUJINET=fujinet, instead of NIO_BIN:
+  FN_DIST     default ~/dev/fujinet-firmware/build/dist (fujinet, data/; built with FUJINET_TARGET=RS232)
+  FN_DRIVER   the firmware's FUJINET.SYS, put on the floppy copies in place of DOS_FLOPPY's (default
+              FUJINET.SYS beside FN_DIST's checkout in data/fs/msdos/autorun.img)
+Exits 77 ("skipped") when the 6.22 floppy, NIO_BIN (or FN_DIST, FN_DRIVER), QEMU or mtools is missing (a missing 3.30a floppy
 only skips the 3.30a pass), non-zero on the first failed check."""
 import json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, time, traceback, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIENT = os.path.dirname(os.path.dirname(HERE))
 SERVER = os.path.join(CLIENT, "..", "server")
-OUT = os.path.join(CLIENT, "r2r", "msdos")
+FW = os.environ.get("FUJINET", "nio") == "fujinet"
+OUT = os.path.join(CLIENT, "r2r", "msdos-fujinet" if FW else "msdos")
+# The program that goes through FUJINET.SYS
+F5_EXE = "FUJIBLOG.EXE" if FW else "FUJIBLF5.EXE"
+F5_CMD = F5_EXE[:-4]
 WS = os.path.expanduser(os.environ.get("NIO_WORKSPACE", "~/dev/fujinet-nio-workspace"))
 FLOPPY = os.path.expanduser(os.environ.get("DOS_FLOPPY", os.path.join(WS, "build", "msdos622-fujinet-boot.img")))
 # MS-DOS 3.30a (AT&T OEM), disk 1 of 4, a bootable 360K disk; CHKDSK.COM is on disk 2. Only copied.
@@ -38,6 +50,9 @@ DOS33 = os.path.expanduser(os.environ.get("DOS33_FLOPPY", os.path.join(DOS33_DIR
 DOS33_CHKDSK = os.path.join(os.path.dirname(DOS33), "a6_d330b.img")
 NIO = os.path.expanduser(os.environ.get("NIO_BIN", os.path.join(WS, "repos", "fujinet-nio", "build",
                                                                 "fujibus-tcp-debug", "fujinet-nio")))
+FN_DIST = os.path.expanduser(os.environ.get("FN_DIST", "~/dev/fujinet-firmware/build/dist"))
+FN_AUTORUN = os.path.join(FN_DIST, "..", "..", "data", "fs", "msdos", "autorun.img")
+FN_DRIVER = os.environ.get("FN_DRIVER")
 QEMU = "qemu-system-i386"
 KEY = "dos-smoke-key"
 VERSION = re.search(r"^VERSION = (\S+)", open(os.path.join(CLIENT, "Makefile")).read(), re.M).group(1)
@@ -97,19 +112,28 @@ def put_post(base, title, published, markdown="# hi"):
 
 class FujiNet:
     """fujinet-nio in a run directory of its own (its appkeys in <run>/fujinet-data), listening for
-    QEMU's COM1 on a TCP port, as fujinet-qemu-msdos's run-qemu-nio starts it"""
+    QEMU's COM1 on a TCP port, as fujinet-qemu-msdos's run-qemu-nio starts it; or fujinet-firmware's PC
+    build (its appkeys in <run>/SD), listening the same way (its bus over IP)"""
 
     def __init__(self, tmp, tag):
         self.run = os.path.join(tmp, tag + "-fujinet")
         self.port = free_port()
+        self.log = open(os.path.join(tmp, tag + "-fujinet.log"), "a")
+        self.proc = None
+        if FW:
+            shutil.copytree(FN_DIST, self.run)
+            os.makedirs(os.path.join(self.run, "SD"), exist_ok=True)
+            with open(os.path.join(self.run, "fnconfig.ini"), "w") as f:
+                f.write("[General]\nconfigenabled=0\n[BOIP]\nenabled=1\nhost=127.0.0.1\nport=%d\n" % self.port)
+            self.cmd = ["./fujinet", "-u", "http://127.0.0.1:%d" % free_port(), "-c", "fnconfig.ini", "-s", "SD"]
+            return
+        self.cmd = [NIO]
         os.makedirs(os.path.join(self.run, "fujinet-data"))
         with open(os.path.join(self.run, "fujinet-data", "fujinet.yaml"), "w") as f:
             f.write('channel:\n  tcp_host: "127.0.0.1"\n  tcp_port: %d\n' % self.port)
-        self.log = open(os.path.join(tmp, tag + "-fujinet.log"), "a")
-        self.proc = None
 
     def start(self):
-        self.proc = subprocess.Popen([NIO], cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT)
+        self.proc = subprocess.Popen(self.cmd, cwd=self.run, stdout=self.log, stderr=subprocess.STDOUT)
         wait_port(self.port)
 
     def stop(self):
@@ -333,8 +357,10 @@ def make_floppy(tmp, name, exes, driver, mt, dos33=False):
             chkdsk = os.path.join(tmp, "CHKDSK.COM")
             mtools(mt, "mcopy", "-o", "-i", DOS33_CHKDSK, "::CHKDSK.COM", chkdsk)
             mtools(mt, "mcopy", "-i", img, chkdsk, "::CHKDSK.COM")
-        drv = os.path.join(tmp, "FUJINET.SYS")       # the driver from the 6.22 floppy
-        mtools(mt, "mcopy", "-o", "-i", FLOPPY, "::FUJINET.SYS", drv)
+        drv = FN_DRIVER                              # or the driver from the 6.22 floppy
+        if not FW:
+            drv = os.path.join(tmp, "FUJINET.SYS")
+            mtools(mt, "mcopy", "-o", "-i", FLOPPY, "::FUJINET.SYS", drv)
         mtools(mt, "mcopy", "-i", img, drv, "::FUJINET.SYS")
         cfg = [b"FILES=20"] + device
         with open(os.path.join(tmp, "AUTOEXEC.BAT"), "wb") as f:     # no date and time questions
@@ -342,6 +368,8 @@ def make_floppy(tmp, name, exes, driver, mt, dos33=False):
         mtools(mt, "mcopy", "-o", "-i", img, os.path.join(tmp, "AUTOEXEC.BAT"), "::AUTOEXEC.BAT")
     else:
         shutil.copyfile(FLOPPY, img)
+        if FW:
+            mtools(mt, "mcopy", "-o", "-i", img, FN_DRIVER, "::FUJINET.SYS")
     if not driver:
         cfg = [l for l in cfg if l not in device]
     path = os.path.join(tmp, "CONFIG.SYS")
@@ -359,7 +387,13 @@ def dos_free(q, has_chkdsk=True):
     if not has_chkdsk:
         return None
     dos(q, "CLS")
-    dos(q, "CHKDSK", "bytes free")
+    dos(q, "CHKDSK", None)
+    end = time.time() + 30
+    while "bytes free" not in q.screen():
+        if "Bad command" in q.screen():               # not on this floppy
+            return None
+        assert time.time() < end, q.screen()
+        time.sleep(0.3)
     q.wait_for(PROMPT)
     m = re.search(r"([\d,]+) (?:total bytes|bytes total) memory\s+([\d,]+) bytes free", " ".join(q.screen().split()))
     assert m, q.screen()
@@ -373,14 +407,67 @@ def memreq(exe):
     return out, kb
 
 
+def no_driver(tmp, mt, held, fn, label, tag, dos33):
+    """fujinet-firmware's FUJIBLOG.EXE with no FUJINET.SYS in CONFIG.SYS"""
+    print("%s: FUJIBLOG.EXE without FUJINET.SYS" % label)
+    q = Qemu(tmp, make_floppy(tmp, tag + "-nodriver.img", [F5_EXE], False, mt, dos33), fn.port, tag + "-nodriver")
+    held.append(q)
+    check(q, PROMPT, 60)
+    dos(q, "CLS")
+    dos(q, F5_CMD, "FUJINET.SYS is not loaded")
+    check(q, "FUJINET.SYS is not loaded")
+    q.stop()
+
+
+def serial_exe(tmp, base, mt, held, fn, label, tag, dos33, has_chkdsk):
+    """fujinet-nio's FUJIBLOG.EXE, which drives COM1 itself, on a copy with no FUJINET.SYS; returns dos_free()"""
+    print("%s: FUJIBLOG.EXE (its own COM1 driver, no FUJINET.SYS)" % label)
+    q = Qemu(tmp, make_floppy(tmp, tag + "-serial.img", ["FUJIBLOG.EXE"], False, mt, dos33), fn.port, tag + "-serial")
+    held.append(q)
+    check(q, PROMPT, 60)
+    dos_only = dos_free(q, has_chkdsk)
+    dos(q, "CLS")
+    dos(q, "FUJIBLOG", None)
+    check(q, "MAIN MENU")
+    check(q, base)                                    # the settings saved through FUJINET.SYS
+    menu(q, "2")
+    check(q, "2 posts")
+    check(q, "* Hello from an MS-DOS PC")
+    q.key("esc")
+    fujinet_stopped(q, fn, STOPPED_LIMIT_SERIAL)
+    menu(q, "q")
+    check(q, PROMPT)
+
+    print("%s: FUJIBLOG.EXE with nothing on COM1" % label)
+    fn.stop()
+    dos(q, "CLS")
+    mode_before = q.byte(0x449)
+    start = time.time()
+    dos(q, "FUJIBLOG", None)
+    try:
+        q.wait_for("1-5 / Q", NO_FUJINET_START_LIMIT)
+    except AssertionError:
+        q.wait_for("1-5 / Q", 300)
+        raise AssertionError("main menu after %.0f s, not within %d s" % (time.time() - start, NO_FUJINET_START_LIMIT))
+    print("  ok: main menu in %.1f s" % (time.time() - start))
+    check(q, "fujiblogger.example.com")              # the default URL: nothing read
+    q.type("q")
+    check(q, PROMPT)
+    mode_after = q.byte(0x449)
+    assert mode_after == mode_before, "video mode %02X before, %02X after" % (mode_before, mode_after)
+    print("  ok: Q quits, video mode %02Xh before and after" % mode_after)
+    q.stop()
+    return dos_only
+
+
 def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     """The checks on one DOS: everything with FUJIBLF5.EXE, then FUJIBLOG.EXE on a copy with no
-    FUJINET.SYS. A FujiNet of its own (empty appkeys); the server's posts are as seeded, before and after."""
+    FUJINET.SYS (FUJINET=fujinet: FUJIBLOG.EXE both times). A FujiNet of its own (empty appkeys); the server's posts are as seeded, before and after."""
     has_chkdsk = not dos33 or os.path.isfile(DOS33_CHKDSK)
     fn = FujiNet(tmp, tag)
     held.append(fn)
     fn.start()
-    q = Qemu(tmp, make_floppy(tmp, tag + "-f5.img", ["FUJIBLF5.EXE", "FUJIBLOG.EXE"], True, mt, dos33), fn.port, tag + "-f5")
+    q = Qemu(tmp, make_floppy(tmp, tag + "-f5.img", [F5_EXE] if FW else ["FUJIBLF5.EXE", "FUJIBLOG.EXE"], True, mt, dos33), fn.port, tag + "-f5")
     held.append(q)
     check(q, PROMPT, 60)
     dos_f5 = dos_free(q, has_chkdsk)
@@ -390,14 +477,15 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     dos(q, "CLS")
     mode_before = q.byte(0x449)
 
-    print("%s: FUJIBLOG.EXE with FUJINET.SYS loaded" % label)
-    dos(q, "FUJIBLOG", "use FUJIBLF5.EXE")            # it leaves the UART to the driver
-    q.wait_for(PROMPT)
-    print("  ok: FUJINET.SYS is loaded: use FUJIBLF5.EXE.")
-    dos(q, "CLS")
+    if not FW:
+        print("%s: FUJIBLOG.EXE with FUJINET.SYS loaded" % label)
+        dos(q, "FUJIBLOG", "use FUJIBLF5.EXE")        # it leaves the UART to the driver
+        q.wait_for(PROMPT)
+        print("  ok: FUJINET.SYS is loaded: use FUJIBLF5.EXE.")
+        dos(q, "CLS")
 
-    print("%s: first start (FUJIBLF5.EXE, FUJINET.SYS)" % label)
-    dos(q, "FUJIBLF5", None)
+    print("%s: first start (%s, FUJINET.SYS)" % (label, F5_EXE))
+    dos(q, F5_CMD, None)
     check(q, "Press any key...")                      # the splash screen
     assert "FujiBlogger V" + VERSION in q.screen() and "\u2584\u2588\u2588\u2588\u2584" in q.screen(), q.screen()
     print("  ok: the logo and the version; no key pressed")
@@ -651,7 +739,7 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     mode_after = q.byte(0x449)
     assert mode_after == mode_before, "video mode %02X before, %02X after" % (mode_before, mode_after)
     print("  ok: video mode %02Xh before and after" % mode_after)
-    dos(q, "FUJIBLF5", None)
+    dos(q, F5_CMD, None)
     check(q, "Press any key...")
     q.key("spc")                                      # a key ends the splash screen
     check(q, "MAIN MENU")
@@ -662,48 +750,31 @@ def run_dos(tmp, base, mt, held, label, tag, dos33=False):
     fujinet_stopped(q, fn)
     menu(q, "q")
     check(q, PROMPT)
+    if FW:
+        print("%s: start with the FujiNet stopped" % label)
+        fn.stop()
+        dos(q, "CLS")
+        start = time.time()
+        dos(q, F5_CMD, None)
+        q.wait_for("1-5 / Q", STOPPED_LIMIT + 15)     # one wait for the FujiNet, then the splash screen
+        print("  ok: main menu in %.1f s" % (time.time() - start))
+        check(q, "fujiblogger.example.com")          # the default URL: nothing read
+        q.type("q")
+        check(q, PROMPT)
+        fn.start()
     q.stop()
 
-    print("%s: FUJIBLOG.EXE (its own COM1 driver, no FUJINET.SYS)" % label)
-    q = Qemu(tmp, make_floppy(tmp, tag + "-serial.img", ["FUJIBLOG.EXE"], False, mt, dos33), fn.port, tag + "-serial")
-    held.append(q)
-    check(q, PROMPT, 60)
-    dos_only = dos_free(q, has_chkdsk)
-    dos(q, "CLS")
-    dos(q, "FUJIBLOG", None)
-    check(q, "MAIN MENU")
-    check(q, base)                                    # the settings saved through FUJINET.SYS
-    menu(q, "2")
-    check(q, "2 posts")
-    check(q, "* Hello from an MS-DOS PC")
-    q.key("esc")
-    fujinet_stopped(q, fn, STOPPED_LIMIT_SERIAL)
-    menu(q, "q")
-    check(q, PROMPT)
-
-    print("%s: FUJIBLOG.EXE with nothing on COM1" % label)
-    fn.stop()
-    dos(q, "CLS")
-    mode_before = q.byte(0x449)
-    start = time.time()
-    dos(q, "FUJIBLOG", None)
-    try:
-        q.wait_for("1-5 / Q", NO_FUJINET_START_LIMIT)
-    except AssertionError:
-        q.wait_for("1-5 / Q", 300)
-        raise AssertionError("main menu after %.0f s, not within %d s" % (time.time() - start, NO_FUJINET_START_LIMIT))
-    print("  ok: main menu in %.1f s" % (time.time() - start))
-    check(q, "fujiblogger.example.com")              # the default URL: nothing read
-    q.type("q")
-    check(q, PROMPT)
-    mode_after = q.byte(0x449)
-    assert mode_after == mode_before, "video mode %02X before, %02X after" % (mode_before, mode_after)
-    print("  ok: Q quits, video mode %02Xh before and after" % mode_after)
-    q.stop()
+    if FW:
+        dos_only = None
+        no_driver(tmp, mt, held, fn, label, tag, dos33)
+    else:
+        dos_only = serial_exe(tmp, base, mt, held, fn, label, tag, dos33, has_chkdsk)
 
     print("%s: memory (ideal: DOS, driver and program within 256 KB)" % label)
-    for exe, free, what in (("FUJIBLF5.EXE", dos_f5, label + " + FUJINET.SYS"),
-                            ("FUJIBLOG.EXE", dos_only, label)):
+    figures = [(F5_EXE, dos_f5, label + " + FUJINET.SYS")]
+    if not FW:
+        figures.append(("FUJIBLOG.EXE", dos_only, label))
+    for exe, free, what in figures:
         line, kb = memreq(exe)
         print("  %s: %s" % (exe, line))
         if not free:
@@ -721,10 +792,13 @@ def skip(why):
 
 
 def main():
+    global FN_DRIVER
     mt = {n: tool(n) for n in ("mcopy", "mtype", "mdel")}
     if not os.path.isfile(FLOPPY):
         return skip("DOS_FLOPPY %s not found (an MS-DOS 6.22 boot floppy loading FUJINET.SYS)" % FLOPPY)
-    if not os.access(NIO, os.X_OK):
+    if FW and not os.access(os.path.join(FN_DIST, "fujinet"), os.X_OK):
+        return skip("FN_DIST %s: no fujinet there (fujinet-firmware's PC build for RS232)" % FN_DIST)
+    if not FW and not os.access(NIO, os.X_OK):
         return skip("NIO_BIN %s not found (fujinet-nio's fujibus-tcp-debug build)" % NIO)
     if not tool(QEMU):
         return skip(QEMU + " not found")
@@ -732,6 +806,11 @@ def main():
         return skip("mtools (mcopy, mtype, mdel) not found")
 
     tmp = tempfile.mkdtemp(prefix="fbdos-smoke-")
+    if FW and not FN_DRIVER:
+        if not os.path.isfile(FN_AUTORUN):
+            return skip("no FUJINET.SYS: set FN_DRIVER")
+        FN_DRIVER = os.path.join(tmp, "FN.SYS")
+        mtools(mt, "mcopy", "-i", FN_AUTORUN, "::FUJINET.SYS", FN_DRIVER)
     port = free_port()
     base = "http://127.0.0.1:%d" % port
     env = dict(os.environ, API_KEY=KEY, JWT_SECRET=secrets.token_hex(32), DATA_DIR=os.path.join(tmp, "data"),
